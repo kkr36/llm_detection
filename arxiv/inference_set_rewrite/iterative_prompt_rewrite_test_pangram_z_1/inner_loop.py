@@ -9,7 +9,8 @@ import pandas as pd
 from openai_api import openai_oss_query
 from gemini_api import call_gemini_2_pro
 from util import individual_predict, split_into_sentences, clean_text, predict_with_backoff
-from strategy import CURRENT_STRATEGY, CURRENT_TIMESTEP
+import argparse
+from strategy import STRATEGY_REGISTRY, CURRENT_TIMESTEP as DEFAULT_TIMESTEP
 from pathlib import Path
 import numpy as np
 import sys
@@ -29,12 +30,17 @@ query_fns = [openai_oss_query]
 llm_labels = ["GPT OSS 120b"]
 assert(len(query_fns) == len(llm_labels))
 
-split = "test"
-to_rewrite = 50
+split = "val"
+to_rewrite = 15
 pangram = False
-output_csv = f"results_{CURRENT_TIMESTEP}_oss_{split}_{to_rewrite}.csv"
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--timestep", type=int, default=DEFAULT_TIMESTEP)
+    args = parser.parse_args()
+    CURRENT_TIMESTEP = args.timestep
+    CURRENT_STRATEGY = STRATEGY_REGISTRY[CURRENT_TIMESTEP]
+    output_csv = f"results_{CURRENT_TIMESTEP}_oss_{split}_{to_rewrite}.csv"
     print(f"starting generation for t={CURRENT_TIMESTEP}")
     ### FIXED PARAMS
     subsample_size = 20000
@@ -52,7 +58,7 @@ if __name__ == "__main__":
     # assert val_start + to_rewrite <= test_start if split == "val" else True
     assert to_rewrite == 15 if split == "val" else 50
 
-    fpath = f"results_0_oss.csv" if split == "val" else "results_0_oss_test_50.csv"
+    fpath = f"results_0_oss_val_15.csv" if split == "val" else "results_0_oss_test_50.csv"
     arxiv_data = pd.read_csv(fpath)
     orig_abstracts = arxiv_data["mirror_0"].tolist()
     rng = np.random.default_rng(seed=CURRENT_TIMESTEP)

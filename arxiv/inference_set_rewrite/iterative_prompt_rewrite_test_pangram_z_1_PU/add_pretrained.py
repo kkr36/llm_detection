@@ -1,6 +1,7 @@
 ### DO NOT OVERWRITE, EDIT, OR TOUCH ANYTHING IN THIS FILE ###
 # must be run using conda env *llm_master*!
 
+import argparse
 import os
 import json
 from tqdm import tqdm
@@ -23,12 +24,20 @@ pangram_client = Pangram(api_key=pangram_api_key)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-split = "test"
-pangram = True
-to_mirror = 50
-timestep = 0
-input_csv = f"results_{timestep}_oss_{split}_{to_mirror}"
+parser = argparse.ArgumentParser()
+parser.add_argument("--timestep", type=int, default=0)
+parser.add_argument("--split", type=str, default="test")
+parser.add_argument("--to_rewrite", type=int, default=50)
+parser.add_argument("--pangram", action="store_true", default=False)
+args = parser.parse_args()
+
+split = args.split
+pangram = args.pangram
+to_rewrite = args.to_rewrite
+timestep = args.timestep
+input_csv = f"results_{timestep}_oss_{split}_{to_rewrite}"
 input_data = pd.read_csv(f"{input_csv}.csv")
+source_pretrained = pd.read_csv(f"results_0_oss_{split}_{to_rewrite}_pretrained.csv")
 
 if __name__ == "__main__":
     ### FIXED PARAMS
@@ -37,8 +46,8 @@ if __name__ == "__main__":
     nets = [] # get pre-trained AI detectors; they take in text (a sentence) and output P(LLM) = 1 - P(original); we want to minimize this with our LLM mirrors; i.e., fool the detector
     seeds = 5
     for seed in range(seeds):
-        path_to_pretrained = Path(f"/home/kkr36/llm_detection/arxiv/pu/lipton/PU_learning/logging_accuracy_temporal_alpha_full_sentence/sentence_{train_year}/{0}_{seed}/ArXiv_BERT_3")
-        pts = [p for p in path_to_pretrained.iterdir() if p.is_file() and p.name.lower().endswith(".pt") and "PN" in p.name]
+        path_to_pretrained = Path(f"/home/kkr36/llm_detection/arxiv/pu/lipton/PU_learning/logging_accuracy_xy/normal_sentence/alpha_0.25/{seed}/xz/xy_3")
+        pts = [p for p in path_to_pretrained.iterdir() if p.is_file() and p.name.lower().endswith(".pt") and "TEDn" in p.name]
         assert(len(pts) == 1)
 
         model_path = pts[0]
@@ -57,28 +66,28 @@ if __name__ == "__main__":
     # specifically, the average score over new_text should be lower than the average score over old_text (meaning CURRENT_STRATEGY is better than the original), and approach average score over original abstracts
     # each row of abstract_dict represents sentences of one original abstract, the sentences of its llm mirror, and scores per sentence
     abstract_dict = {
-        "original_score": [],
-        "original_score_avg": [],
+        "original_score": source_pretrained["original_score"].tolist(),
+        "original_score_avg": source_pretrained["original_score_avg"].tolist(),
         f"mirror_{timestep}_score": [],
         f"mirror_{timestep}_score_avg": []
     }
 
-    original_text, new_text = input_data["original"].tolist(), input_data[f"mirror_{timestep}"].tolist()
-    
-    for i, (original_abstract, mirror_t) in enumerate(list(zip(original_text, new_text))):
-        for abstract, label in [(original_abstract, "original"), (mirror_t, f"mirror_{timestep}")]:
-            sentences = clean_text(split_into_sentences(abstract))
-            sentence_scores = []
-            for sentence in tqdm(sentences):
-                avg_score_buffer = []
-                for net in nets:
-                    _, score = individual_predict(net, device, sentence)
-                    avg_score_buffer.append(score.cpu())
-                sentence_scores.append(np.mean(avg_score_buffer))
+    new_text = input_data[f"mirror_{timestep}"].tolist()
 
-            # update dict with sentences, scores
-            abstract_dict[f"{label}_score"].append(sentence_scores)
-            abstract_dict[f"{label}_score_avg"].append(np.mean(sentence_scores))
+    for i, mirror_t in enumerate(tqdm(new_text)):
+        sentences = clean_text(split_into_sentences(mirror_t))
+        sentence_scores = []
+        for sentence in tqdm(sentences, leave=False):
+            avg_score_buffer = []
+            for net in nets:
+                _, score = individual_predict(net, device, sentence)
+                score = 1-score # for PU only
+                avg_score_buffer.append(score.cpu())
+            sentence_scores.append(np.mean(avg_score_buffer))
+
+        # update dict with sentences, scores
+        abstract_dict[f"mirror_{timestep}_score"].append(sentence_scores)
+        abstract_dict[f"mirror_{timestep}_score_avg"].append(np.mean(sentence_scores))
 
     if pangram:
         failed_requests = []

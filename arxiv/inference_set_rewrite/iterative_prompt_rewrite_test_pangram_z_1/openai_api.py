@@ -4,6 +4,7 @@ from botocore.exceptions import ClientError
 import time
 import random
 import os
+import functools
 
 with open("/home/kkr36/creds.json", "r") as f:
     keys = json.load(f)
@@ -73,6 +74,27 @@ def oss_query(context, prompt, max_retries=5, base_delay=1.0):
     raise RuntimeError(f"Failed to invoke model '{model_id}' after {max_retries} attempts.")
 
 
+def retry_with_backoff(max_retries=5, initial_delay=3, backoff_factor=2):
+    """Decorator for exponential backoff on any exception."""
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            delay = initial_delay
+            for attempt in range(max_retries):
+                try:
+                    return func(*args, **kwargs)
+                except Exception as e:
+                    if attempt == max_retries - 1:
+                        print("Too many retries!")
+                        raise  # re-raise last exception
+                    print(f"[Retry {attempt+1}/{max_retries}] Error: {e}. "
+                          f"Retrying in {delay} seconds...")
+                    time.sleep(delay)
+                    delay *= backoff_factor
+        return wrapper
+    return decorator
+
+
 from openai import OpenAI
 import json
 with open("/home/kkr36/creds.json", "r") as f:
@@ -87,6 +109,7 @@ client = OpenAI(
 
 import re
 
+@retry_with_backoff()
 def openai_oss_query(context, prompt, max_retries=3):
     messages = [
         {
@@ -102,6 +125,7 @@ def openai_oss_query(context, prompt, max_retries=3):
         }
     ]
 
+    raw = None
     for attempt in range(max_retries):
         completion = client.chat.completions.create(
             max_completion_tokens=1300,
@@ -118,7 +142,7 @@ def openai_oss_query(context, prompt, max_retries=3):
         res = re.sub(r'<reasoning>.*$', '', res, flags=re.DOTALL)
         res = res.strip()
 
-        if res:
+        if res and len(res) > 35:
             # import pdb; pdb.set_trace()
             return res
 
