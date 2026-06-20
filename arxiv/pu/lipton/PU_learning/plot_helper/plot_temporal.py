@@ -12,9 +12,9 @@ import matplotlib
 matplotlib.rc('font', **font)
 from matplotlib.ticker import MaxNLocator
 
-input_file = "../logging_accuracy_temporal_alpha_full_sentence_temporal.csv"
+input_file = "../logging_accuracy_temporal.csv"
 import os
-output_folder = input_file.split("/")[-1].split(".csv")[0]
+output_folder = input_file.split("/")[-1].split(".csv")[0] + "_v2"
 if not os.path.exists(output_folder):
     os.makedirs(output_folder)
 
@@ -226,7 +226,10 @@ def plot_temporal_combined(data, show_title=False):
         subset = subset.sort_values("test_year")
         col = colors["Supervised"] if "Supervised" in label else colors["Liang"] if "Liang" in label else colors["PU"]
         linestyle = "--" if "2010" in label else "-"
-        baseline = subset["bbe"].tolist()[0]
+        try: 
+            baseline = subset["bbe"].tolist()[0]
+        except:
+            import pdb; pdb.set_trace()
         y_plot = subset["bbe"] - baseline
         y_upper = subset["bbe_l_0.95"] - baseline
         y_lower = subset["bbe_u_0.95"] - baseline
@@ -241,7 +244,7 @@ def plot_temporal_combined(data, show_title=False):
     legend_handles = [
         Line2D([0], [0], color='red', linestyle='--', linewidth=2.5, label='Supervised 2010'),
         Line2D([0], [0], color='burlywood', linestyle='--', linewidth=2.5, label='Liang et al. 2010'),
-        Line2D([0], [0], color='steelblue', linestyle='-', linewidth=2.5, label='PU with Test-Time Adaptation'),
+        Line2D([0], [0], color='steelblue', linestyle='-', linewidth=2.5, label='PU + TTA'),
     ]
     fig.legend(handles=legend_handles, loc='upper center', ncol=2, bbox_to_anchor=(0.5, 1.2), frameon=False)
 
@@ -263,7 +266,7 @@ def plot_temporal_alpha_grid(data, metrics, show_title=True):
     rows_retrain = data[data["train_year"] == data["test_year"]]
     tedn_retrain = rows_retrain[rows_retrain["learning_method"] == "TEDn"]
 
-    series = [("Supervised 2010", pn_2010), ("PU Retrain", tedn_retrain)]
+    series = [("Supervised 2010", pn_2010), ("PU + TTA", tedn_retrain)]
     x_lab = "test_year"
 
     colors = {
@@ -347,9 +350,9 @@ if __name__ == "__main__":
             format_str = f"{ul}_{ci}"
             data[f"pos_prob_{format_str}"] = 1-data[f"pos_prob_{format_str}"]
 
-    for title in titles:
+    # for title in titles:
         # plot_temporal_data(data, plot_metrics, show_title=title)
         # plot_temporal_alpha(data, plot_metrics, show_title=title)
         # plot_temporal_james(data, ["bbe"], show_title=title)
-        # plot_temporal_combined(data, show_title=title)
-        plot_temporal_alpha_grid(data, plot_metrics, title)
+    plot_temporal_combined(data, show_title=False)
+    plot_temporal_alpha_grid(data, plot_metrics, False)

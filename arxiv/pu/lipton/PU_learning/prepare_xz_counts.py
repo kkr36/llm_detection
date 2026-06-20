@@ -67,13 +67,39 @@ sentence = True
 clean = True
 epochs = 3
 device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
-seeds = [0, 1, 2, 3, 4][:3]
+seeds = [0, 1, 2, 3, 4][:3][:2]
 test_alpha = 0.5
 test_cis = [.9, .95, .99]
 
 n_max_sents = 15000
 n_human_sents = 5000
 steps = list(range(0, n_max_sents + 1, 2500))
+
+already_trained = {(0,0)} # can't train a model on nothing
+for s in steps:
+    already_trained.add((15000, s))
+    already_trained.add((s, 15000))
+
+# 1. Perimeter: one of n_x, n_z is 0 or 15000 — excluding already trained.
+#    Process n_x=0 row first, then n_z=0 column (skipping (0,0) duplicate).
+perimeter = [(0, nz) for nz in steps if (0, nz) not in already_trained]
+perimeter += [(nx, 0) for nx in steps if nx != 0 and (nx, 0) not in already_trained]
+
+# 2. Middle row/col: n_x=7500 or n_z=7500 — excluding perimeter and already trained.
+middle = [(nx, nz) for nx in steps for nz in steps
+            if (nx == 7500 or nz == 7500)
+            and (nx, nz) not in already_trained
+            and nx != 0 and nz != 0]  # (0,7500) and (7500,0) already in perimeter
+
+# 3. Interior: remaining untrained pairs (neither edge nor middle cross).
+interior_vals = [2500, 5000, 10000, 12500]
+interior = [(nx, nz) for nx in interior_vals for nz in interior_vals
+            if (nx, nz) not in already_trained]
+
+all = []
+all += perimeter
+# all += middle
+# all += interior
 
 # Mirror the experiment structure from run_arxiv_xz_counts.py.
 # Each config carries fixed_prompt so the plot script knows which axis varies.
@@ -88,8 +114,10 @@ configs = [
         "llm": f"xz_nx{n_x_sents}_nz{n_z_sents}_nh{n_human_sents}",
     }
     for fixed_prompt, n_x_sents, n_z_sents in (
-        [("Z", n_vary, n_max_sents) for n_vary in steps if n_vary != n_max_sents] + 
-        [("X", n_max_sents, n_vary) for n_vary in steps]
+        # [("Z", n_vary, n_max_sents) for n_vary in steps if n_vary != n_max_sents] + 
+        # [("X", n_max_sents, n_vary) for n_vary in steps]
+        [("Z", a, b) for (a,b) in all] + 
+        [("X", a, b) for (a,b) in all]
     )
 ] 
 
@@ -112,7 +140,11 @@ configs = [
 
 ### LOGIC ###
 
-output_csv = "logging_accuracy_xz_counts.csv"
+suffix = "_perimeter" if all == perimeter else "_middle" if all == middle else "_interior" if all == interior else ""
+
+print("suffix is", suffix)
+
+output_csv = f"logging_accuracy_xz_counts{suffix}.csv"
 
 if os.path.exists(output_csv):
     metrics_df = pd.read_csv(output_csv)

@@ -88,6 +88,7 @@ configs = [
     {"train_method": "PN",   "train_alpha": 0,    "flip": False, "llm": "xz",  "eval_cols": ["rewrite_Z_1_PN", "rewrite_Z_2_PN"][:1]},
     {"train_method": "PN",   "train_alpha": 0,    "flip": False, "llm": "xzz", "eval_cols": ["rewrite_X", "rewrite_Z", "rewrite_Z_1_PN", "rewrite_Z_2_PN"][-1:]},
     # {"train_method": "PN",   "train_alpha": 0,    "flip": False, "llm": "xzzz", "eval_cols": ["rewrite_X", "rewrite_Z", "rewrite_Z_1_PN", "rewrite_Z_2_PN"][-1:]},
+    {"train_method": "PNU",  "train_alpha": 0.25,  "flip": False, "llm": "Z",   "eval_cols": ["rewrite_Z"]},
 ]
 
 ### LOGIC ###
@@ -110,7 +111,10 @@ for cfg in configs:
     nets = {}
     model_path = None
     for seed in seeds:
-        alpha_dir = Path(f"{entrance_path}/normal_sentence/alpha_{train_alpha}/{seed}/{llm}/xy_{epochs}")
+        if train_method == "PNU":
+            alpha_dir = Path(f"{entrance_path}/normal_sentence/PNU/{seed}/{llm}/xy_{epochs}")
+        else:
+            alpha_dir = Path(f"{entrance_path}/normal_sentence/alpha_{train_alpha}/{seed}/{llm}/xy_{epochs}")
         pts = [p for p in alpha_dir.iterdir()
                if p.is_file() and p.name.lower().endswith(".pt") and train_method in p.name]
         assert len(pts) == 1, f"Expected 1 .pt for {train_method} seed {seed}, found {len(pts)} in {alpha_dir}"
