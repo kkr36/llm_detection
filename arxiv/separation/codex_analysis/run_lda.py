@@ -38,11 +38,11 @@ REPORT_PATH  = "/share/garg/arxiv_kaggle/lda_2020/lda_multilabel_codex_report.cs
 
 LABEL_NAMES = {
     0: "Human",
-    1: "GPT",
+    1: "OSS",
     2: "Llama",
     3: "Gemini 3",
     4: "Qwen",
-    5: "Codex",
+    5: "GPT 5.5",
 }
 
 COLORS = {
@@ -80,7 +80,7 @@ def plot_multilabel(embeddings, labels, lda, path):
     """2-D scatter of first two LDA components."""
     proj = lda.transform(embeddings)
 
-    legend_order = [2, 1, 3, 4, 5, 0]  # Llama, GPT, Gemini 3, Qwen, Codex, Human
+    legend_order = [2, 1, 3, 4, 5, 0]  # Llama, OSS, Gemini 3, Qwen, GPT 5.5, Human
     fig, ax = plt.subplots(figsize=(9, 7))
     for lbl in legend_order:
         name = LABEL_NAMES[lbl]

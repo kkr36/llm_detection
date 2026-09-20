@@ -41,7 +41,7 @@ LABEL_NAMES = {
     2: "Llama 3.3 70b",
     3: "Gemini 3 Preview",
     4: "Qwen",
-    5: "Codex",
+    5: "GPT 5.5",
 }
 
 # Map from CSV name -> embedding label id
@@ -58,7 +58,17 @@ COLORS = {
     "Llama 3.3 70b":    "#4CAF50",
     "Gemini 3 Preview": "#FF9800",
     "Qwen":             "#9C27B0",
-    "Codex":            "#00BCD4",
+    "GPT 5.5":          "#00BCD4",
+}
+
+# Short labels for annotations/legends. Plain name[:3] slicing collides here
+# ("GPT OSS 120b" and "GPT 5.5" both start with "GPT"), so spell these out.
+ABBREV = {
+    "GPT OSS 120b":     "OSS",
+    "Llama 3.3 70b":    "Lla",
+    "Gemini 3 Preview": "Gem",
+    "Qwen":             "Qwe",
+    "GPT 5.5":          "5.5",
 }
 
 MARKER_SAME = "D"   # diamond for same-LLM pairs
@@ -147,7 +157,7 @@ def make_scatter_averaged(pairs, x_vals, y_vals, x_label, out_path):
         marker = MARKER_SAME if name_a == name_b else MARKER_DIFF
         ax.scatter(x, y, color=color, marker=marker, s=120, zorder=3,
                    edgecolors="black", linewidths=0.6)
-        label = f"({name_a[:3]},{name_b[:3]})" if name_a != name_b else f"({name_a[:3]})"
+        label = f"({ABBREV[name_a]},{ABBREV[name_b]})" if name_a != name_b else f"({ABBREV[name_a]})"
         ax.annotate(label, (x, y), textcoords="offset points", xytext=(5, 3),
                     fontsize=12, fontweight='normal')
 
@@ -163,7 +173,7 @@ def make_scatter_averaged(pairs, x_vals, y_vals, x_label, out_path):
         matplotlib.lines.Line2D([0], [0], marker='o', color='w',
                                  markerfacecolor=_PAIR_COLORS[idx % len(_PAIR_COLORS)],
                                  markersize=9, markeredgecolor='black',
-                                 label=(f"{a[:3]}–{b[:3]}" if a != b else a[:3]))
+                                 label=(f"{ABBREV[a]}–{ABBREV[b]}" if a != b else ABBREV[a]))
         for idx, (a, b) in enumerate(pairs)
     ]
     ax.legend(handles=legend_handles, fontsize=12, loc='best',
@@ -188,7 +198,7 @@ def make_scatter(pairs, x_vals, y_vals, x_label, out_path):
         ax.scatter(x, y, color=color, marker=marker, s=100, zorder=3,
                    edgecolors="black", linewidths=0.6)
         ax.annotate(
-            f"({train_name[:3]},{test_name[:3]})",
+            f"({ABBREV[train_name]},{ABBREV[test_name]})",
             (x, y), textcoords="offset points", xytext=(5, 3),
             fontsize=12, fontweight='normal'
         )

@@ -11,7 +11,6 @@
 #SBATCH --mem=64G
 #SBATCH --time=06:00:00
 #SBATCH --requeue
-#SBATCH --exclude=unicorn-compute-03   # dead node (migrating to hyper-v); avoids ReqNodeNotAvail stalls
 #SBATCH --output=/home/kkr36/llm_detection/arxiv/pu/lipton/PU_learning/ttt_logging/logs/eval_PN_TTT_rewrite_Z_%j.out
 
 set -e

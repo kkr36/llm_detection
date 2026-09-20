@@ -71,7 +71,7 @@ def run_year(year, log_dir, net_type, seed_for_p, device):
     model_paths = sorted(glob.glob(os.path.join(log_dir, str(year), "*.pt")))
     if not model_paths:
         print(f"[{year}] no models in {os.path.join(log_dir, str(year))}; skipping")
-        return []
+        return [], []
 
     # confirmed-positive P-set: AI mirror chunks from the val split
     p_texts, p_labels = read_fronthalf_pu(year, alpha=0.0, split="val", seed=seed_for_p)
@@ -83,6 +83,7 @@ def run_year(year, log_dir, net_type, seed_for_p, device):
     u_loader = make_u_loader(u_texts)
 
     rows = []
+    pred_rows = []
     for mp in model_paths:
         net = load_net(mp, net_type, device)
         pos_probs = p_probs(net, device, p_loader)
@@ -98,8 +99,16 @@ def run_year(year, log_dir, net_type, seed_for_p, device):
             "n_p_chunks": len(p_texts),
             "model_path": mp,
         })
+        for chunk_index, p_ai in enumerate(unlabeled_probs[:, 0]):
+            pred_rows.append({
+                "method": "pu",
+                "year": year,
+                "chunk_index": chunk_index,
+                "p_ai": float(p_ai),
+                "model_path": mp,
+            })
         print(f"  {os.path.basename(mp)}: MPE={mpe:.3f}  mean_ai_prob={mean_ai_prob:.3f}")
-    return rows
+    return rows, pred_rows
 
 
 def main():
@@ -111,15 +120,20 @@ def main():
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     all_rows = []
+    all_pred_rows = []
     for year in YEARS:
-        all_rows += run_year(year, args.log_dir, args.net_type, args.seed_for_p, device)
+        rows, pred_rows = run_year(year, args.log_dir, args.net_type, args.seed_for_p, device)
+        all_rows += rows
+        all_pred_rows += pred_rows
 
     if not all_rows:
         print("No PU models found -- train first with mpe_year/train_pu.py.")
         return
 
+    out_dir = os.path.join(PU_ROOT, "mpe_year", "results")
     per_model = pd.DataFrame(all_rows)
-    per_model.to_csv(os.path.join(PU_ROOT, "mpe_year", "results", "pu_mpe_per_model.csv"), index=False)
+    per_model.to_csv(os.path.join(out_dir, "pu_mpe_per_model.csv"), index=False)
+    pd.DataFrame(all_pred_rows).to_csv(os.path.join(out_dir, "pu_chunk_preds.csv"), index=False)
 
     # average over seeds per year
     summary = (per_model.groupby("year")
@@ -129,9 +143,10 @@ def main():
                     n_eval_chunks=("n_eval_chunks", "first"))
                .reset_index())
     summary.insert(0, "method", "pu")
-    out = os.path.join(PU_ROOT, "mpe_year", "results", "pu_mpe.csv")
+    out = os.path.join(out_dir, "pu_mpe.csv")
     summary.to_csv(out, index=False)
     print(f"\nSaved -> {out}")
+    print(f"Saved -> {os.path.join(out_dir, 'pu_chunk_preds.csv')}")
     print(summary.to_string(index=False))
 
 

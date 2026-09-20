@@ -35,11 +35,11 @@ GRID_METRICS = ["auc", "accuracy", "pos_prob", "neg_prob", "bce", "tpr", "tnr", 
 GRID_METRICS_NO_TNR = [m for m in GRID_METRICS if m != "tnr"]
 
 label_rename_codex = {
-    "GPT OSS 120b": "GPT",
+    "GPT OSS 120b": "OSS",
     "Llama 3.3 70b Instruct": "Llama",
     "Qwen": "Qwen",
     "Gemini 3 Preview": "Gemini 3",
-    "Codex": "Codex",
+    "Codex": "GPT 5.5",
 }
 
 input_file = "../logging_accuracy_llm_codex_remade.csv"
@@ -403,18 +403,16 @@ if __name__ == "__main__":
     data = add_accuracy_cols(data)
     data = reverse_bias(reverse_plugin(data))
 
-    # Non-grid figures, one per metric: a without-CI version (heatmap_{m}_ci.pdf)
-    # and a with-CI version (heatmap_{m}_with_ci.pdf). Both use the corrected
-    # bracket that wraps only the Llama..Codex train rows.
-    make_heatmap_codex(data, GRID_METRICS, title=False)     # point-estimate only
-    make_heatmap_ci_codex(data, GRID_METRICS, title=False)  # with per-cell CIs
+    # Single TNR heatmap: a without-CI version (heatmap_tnr_ci.pdf) and a
+    # with-CI version (heatmap_tnr_with_ci.pdf). Both use the corrected
+    # bracket that wraps only the Llama..GPT 5.5 train rows.
+    make_heatmap_codex(data, ["tnr"], title=False)     # point-estimate only
+    make_heatmap_ci_codex(data, ["tnr"], title=False)  # with per-cell CIs
 
-    # Grid figures: full 9-metric grid, plus an 8-metric grid excluding tnr.
-    make_heatmap_grid_codex(data, GRID_METRICS, title=True,
-                            fname="heatmap_grid.pdf")
+    # Grid of the 8 other metrics (excluding tnr).
     make_heatmap_grid_codex(data, GRID_METRICS_NO_TNR, title=True,
                             fname="heatmap_grid_no_tnr.pdf")
 
     print(f"wrote heatmaps to {output_folder}/ "
-          f"(heatmap_{{metric}}_ci.pdf, heatmap_{{metric}}_with_ci.pdf, "
-          f"titled/heatmap_grid.pdf, titled/heatmap_grid_no_tnr.pdf)")
+          f"(heatmap_tnr_ci.pdf, heatmap_tnr_with_ci.pdf, "
+          f"titled/heatmap_grid_no_tnr.pdf)")

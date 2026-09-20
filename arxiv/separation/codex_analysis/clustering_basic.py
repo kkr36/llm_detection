@@ -33,11 +33,11 @@ CSV_DIR  = "/share/garg/arxiv_kaggle/lda_2020"
 
 LABEL_NAMES = {
     0: "Human",
-    1: "GPT",
+    1: "OSS",
     2: "Llama",
     3: "Gemini 3",
     4: "Qwen",
-    5: "Codex",
+    5: "GPT 5.5",
 }
 
 COLORS = {

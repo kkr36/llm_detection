@@ -22,6 +22,7 @@ the full-stream threshold. AUC, fixed-0.5 accuracy, and recall are unaffected by
 
   python scripts/ttt/plot_z332_z_only.py      # run after the 3 eval jobs finish (default prefix/figbase)
   python scripts/ttt/plot_z332_z_only.py <tag_prefix> <figbase>   # another 3-job ramp experiment
+  python scripts/ttt/plot_z332_z_only.py single <tag> <figdir> <source>
   python scripts/ttt/plot_z332_z_only.py z332_testing              # entire z332_testing batch/lr/gran grid
 """
 import os
@@ -36,6 +37,18 @@ from plot_ttt_curves import make_curves, make_eda_pred_hist, make_ramp_plots
 
 OUT_DIR = "ttt_logging/csv"
 WINDOW = int(os.environ.get("TTT_WINDOW", "51"))
+SHOW_CI = os.environ.get("TTT_SHOW_CI", "0") == "1"
+CI_LEVEL = float(os.environ.get("TTT_CI_LEVEL", "0.95"))
+G100_ADV_AXIS = os.environ.get("TTT_G100_ADV_AXIS", "0") == "1"
+_batch_env = os.environ.get("TTT_BATCH")
+BATCH_SIZE_FOR_AXIS = int(_batch_env) if _batch_env else None
+
+
+def _should_mark_shift(tag, base_figdir):
+    mark_env = os.environ.get("TTT_MARK_SHIFT")
+    if mark_env is not None:
+        return mark_env == "1"
+    return "_g50" in tag or base_figdir.rstrip("/").endswith("/g50")
 
 # Per experiment: tag prefix + figbase. gXX tags are <prefix>_gNN; g00 restricts to X
 # (no Z present at growth=0), g50/g100 restrict to Z. Override via CLI:
@@ -95,20 +108,31 @@ def build_set1(tag, base_figdir, source):
 
     outdir = os.path.join(base_figdir, "z332_only")
     os.makedirs(outdir, exist_ok=True)
-    filt_csv = f"{OUT_DIR}/logging_accuracy_xz_TTT_rewrite_Z_samples_{tag}_z332only.csv"
+    filt_csv = f"{outdir}/logging_accuracy_xz_TTT_rewrite_Z_samples_{tag}_z332only.csv"
     sub.to_csv(filt_csv, index=False)
 
     src_label = "rewrite_Z_332" if source == "Z" else "rewrite_X"
-    suffix = f"  (sentence, {src_label} only)"
-    make_curves(filt_csv, outdir, window=WINDOW, title_suffix=suffix)
+    gran_label = "abstract" if "_abstract_" in tag else "sentence" if "_sentence_" in tag else "stream"
+    mark_shift = _should_mark_shift(tag, base_figdir)
+    suffix = f"  ({gran_label}, {src_label} only)"
+    make_curves(filt_csv, outdir, window=WINDOW, title_suffix=suffix,
+                batch_size=BATCH_SIZE_FOR_AXIS, mark_shift=mark_shift,
+                show_ci=SHOW_CI, ci_level=CI_LEVEL, g100_adv_axis=G100_ADV_AXIS)
     make_eda_pred_hist(filt_csv, outdir,
                        modes=tuple(sorted(sub["strategy"].unique())), title_suffix=suffix)
-    make_ramp_plots(filt_csv, outdir, title_suffix=suffix)   # no-op for the X-only g00 set
+    make_ramp_plots(filt_csv, outdir, title_suffix=suffix,
+                    batch_size=BATCH_SIZE_FOR_AXIS, mark_shift=mark_shift,
+                    show_ci=SHOW_CI, ci_level=CI_LEVEL,
+                    g100_adv_axis=G100_ADV_AXIS)   # no-op for the X-only g00 set
     print(f"  SET1 {tag}: {n_ai} {source}-AI rows -> {outdir}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "z332_testing":
+    if len(sys.argv) > 1 and sys.argv[1] == "single":
+        if len(sys.argv) != 5:
+            raise SystemExit("usage: plot_z332_z_only.py single <tag> <figdir> <source>")
+        build_set1(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif len(sys.argv) > 1 and sys.argv[1] == "z332_testing":
         print("SET1 (rewrite_Z_332 only) for the full z332_testing grid "
               "-> figs/ttt/z332_testing/**/gXX/z332_only/")
         for tag, figdir, source in build_jobs_z332_testing():

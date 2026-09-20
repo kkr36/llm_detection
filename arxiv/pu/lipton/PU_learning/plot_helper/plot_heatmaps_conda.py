@@ -33,11 +33,11 @@ TRAIN_TO_SPACE = {
     "all": "all",
 }
 DISPLAY = {
-    "GPT OSS 120b": "GPT",
+    "GPT OSS 120b": "OSS",
     "Gemini 3 Preview": "Gemini 3",
     "Llama 3.3 70b Instruct": "Llama",
     "Qwen": "Qwen",
-    "Codex": "Codex 5.5",
+    "Codex": "GPT 5.5",
     "all": "all",
 }
 LLM_ORDER = ["GPT OSS 120b", "Gemini 3 Preview", "Llama 3.3 70b Instruct", "Qwen", "Codex"]
@@ -143,7 +143,7 @@ def _cmap_settings(metric, plot_df):
     return cmap, vmin, vmax, center
 
 
-def make_heatmaps(df, metrics, title=True):
+def make_heatmaps(df, metrics):
     os.makedirs(OUTPUT_FOLDER, exist_ok=True)
     for metric in metrics:
         point_df, lower_df, upper_df = build_pivot(df, metric)
@@ -171,9 +171,6 @@ def make_heatmaps(df, metrics, title=True):
         ax.set_xlabel("Target LLM 2 (eval)", fontsize=26, fontweight="bold")
         ax.set_ylabel("Source LLM 1", fontsize=26, fontweight="bold")
         ax.tick_params(labelsize=22)
-        if title:
-            ax.set_title(f"{NAME_TO_NAME.get(metric, metric)} — ConDA (eval on LLM2)",
-                         fontsize=27, fontweight="bold")
 
         plt.tight_layout()
         save_path = os.path.join(OUTPUT_FOLDER, f"heatmap_conda_{metric}.pdf")
@@ -183,7 +180,7 @@ def make_heatmaps(df, metrics, title=True):
         print(f"Saved {save_path}")
 
 
-def make_seen_heatmap_grid(df, metrics=PLOT_METRICS, ci=False, title=True):
+def make_seen_heatmap_grid(df, metrics=PLOT_METRICS, ci=False):
     """Grid of NxN heatmaps (one panel per metric), ConDA evaluated on the target
     LLM2 (rows = source LLM1, cols = target LLM2). Same content as make_heatmaps but
     collected into a single figure. Saved as heatmap_eval_on_llm2_grid.pdf."""
@@ -224,7 +221,6 @@ def make_seen_heatmap_grid(df, metrics=PLOT_METRICS, ci=False, title=True):
                     cbar_kws={"shrink": 0.8})
         ax.collections[0].colorbar.ax.yaxis.set_major_formatter(
             matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x)))
-        ax.set_title(NAME_TO_NAME.get(metric, metric), fontsize=22, fontweight="bold")
         ax.set_xlabel("Target LLM 2 (eval)", fontsize=16, fontweight="bold")
         ax.set_ylabel("Source LLM 1", fontsize=16, fontweight="bold")
         ax.tick_params(labelsize=13)
@@ -232,10 +228,7 @@ def make_seen_heatmap_grid(df, metrics=PLOT_METRICS, ci=False, title=True):
     for k in range(n, len(axf)):
         axf[k].set_visible(False)
 
-    if title:
-        fig.suptitle("ConDA — evaluated on the target LLM2 (source LLM1 x target LLM2)",
-                     fontsize=24, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.98] if title else None)
+    plt.tight_layout()
     save_path = os.path.join(OUTPUT_FOLDER, "heatmap_eval_on_llm2_grid.pdf")
     plt.savefig(save_path, format="pdf", bbox_inches="tight")
     plt.clf()
@@ -274,7 +267,7 @@ def _unseen_pivot(df, metric, ci_level=0.95):
     return piv("point"), piv("lo"), piv("hi")
 
 
-def make_unseen_heatmap_grid(metrics=UNSEEN_METRICS, ci=True, title=True):
+def make_unseen_heatmap_grid(metrics=UNSEEN_METRICS, ci=True):
     """Big grid of 5x5 heatmaps (one per metric). Each cell = mean metric over the
     test LLMs unseen during that model's training. Saved as heatmap_unseen_grid.pdf."""
     os.makedirs(OUTPUT_FOLDER, exist_ok=True)
@@ -315,7 +308,6 @@ def make_unseen_heatmap_grid(metrics=UNSEEN_METRICS, ci=True, title=True):
                     cbar_kws={"shrink": 0.8})
         ax.collections[0].colorbar.ax.yaxis.set_major_formatter(
             matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x)))
-        ax.set_title(NAME_TO_NAME.get(metric, metric), fontsize=22, fontweight="bold")
         ax.set_xlabel("Unlabeled target LLM 2", fontsize=16, fontweight="bold")
         ax.set_ylabel("Labeled source LLM 1", fontsize=16, fontweight="bold")
         ax.tick_params(labelsize=13)
@@ -323,10 +315,7 @@ def make_unseen_heatmap_grid(metrics=UNSEEN_METRICS, ci=True, title=True):
     for k in range(n, len(axf)):
         axf[k].set_visible(False)
 
-    if title:
-        fig.suptitle("ConDA generalization to UNSEEN LLMs — metric averaged over LLMs "
-                     "absent from both source & target", fontsize=24, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.98] if title else None)
+    plt.tight_layout()
     save_path = os.path.join(OUTPUT_FOLDER, "heatmap_unseen_grid.pdf")
     plt.savefig(save_path, format="pdf", bbox_inches="tight")
     plt.clf()
@@ -346,7 +335,7 @@ def _prep_seen_df():
     return df
 
 
-def make_seen_vs_unseen_grid(metrics=UNSEEN_METRICS, color_by="unseen", title=True):
+def make_seen_vs_unseen_grid(metrics=UNSEEN_METRICS, color_by="unseen"):
     """Big grid of 5x5 heatmaps (one panel per metric) that contrasts, for every
     trained ConDA model {LLM1 (row), LLM2 (col)}, its performance on:
         S = the seen target LLM2 (eval on LLM2), and
@@ -415,7 +404,6 @@ def make_seen_vs_unseen_grid(metrics=UNSEEN_METRICS, color_by="unseen", title=Tr
                     cbar_kws={"shrink": 0.8})
         ax.collections[0].colorbar.ax.yaxis.set_major_formatter(
             matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x)))
-        ax.set_title(NAME_TO_NAME.get(metric, metric), fontsize=22, fontweight="bold")
         ax.set_xlabel("Target LLM 2", fontsize=16, fontweight="bold")
         ax.set_ylabel("Source LLM 1", fontsize=16, fontweight="bold")
         ax.tick_params(labelsize=13)
@@ -423,12 +411,7 @@ def make_seen_vs_unseen_grid(metrics=UNSEEN_METRICS, color_by="unseen", title=Tr
     for k in range(n, len(axf)):
         axf[k].set_visible(False)
 
-    if title:
-        color_desc = {"seen": "seen LLM2", "gap": "seen-minus-unseen gap"}.get(
-            color_by, "unseen-LLM average")
-        fig.suptitle("ConDA: seen target (S) vs. mean over UNSEEN LLMs (U)  "
-                     f"[color = {color_desc}]", fontsize=24, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.98] if title else None)
+    plt.tight_layout()
     save_path = os.path.join(OUTPUT_FOLDER, f"heatmap_seen_vs_unseen_grid_{color_by}.pdf")
     plt.savefig(save_path, format="pdf", bbox_inches="tight")
     plt.clf()
@@ -440,7 +423,7 @@ if __name__ == "__main__":
     df = _prep_seen_df()
 
     # Grid 1: eval on the target LLM2 (same metric panels as the gap grid below).
-    make_seen_heatmap_grid(df, UNSEEN_METRICS, title=True)
+    make_seen_heatmap_grid(df, UNSEEN_METRICS)
 
     # Grid 2: seen-target (S) vs. mean over UNSEEN LLMs (U), colored by the S-U gap.
-    make_seen_vs_unseen_grid(UNSEEN_METRICS, color_by="gap", title=True)
+    make_seen_vs_unseen_grid(UNSEEN_METRICS, color_by="gap")

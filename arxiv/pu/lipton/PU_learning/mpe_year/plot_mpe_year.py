@@ -42,22 +42,22 @@ import matplotlib.pyplot as plt
 matplotlib.rc("font", **{"weight": "bold", "size": 20})
 
 RESULTS = os.path.join(os.path.dirname(__file__), "results")
+PANGRAM_RAW = os.path.join(RESULTS, "pangram_raw")
 YEARS = [2020, 2023, 2025]
 
-# Okabe-Ito colorblind-safe hues, assigned in fixed order (identity follows the
-# method, never its rank). One hue per method.
+# Match plot_helper/plot_temporal_pnu.py exactly for shared legend entries.
 COLORS = {
-    "pangram":  "#0072B2",  # blue
-    "pu":       "#D55E00",  # vermillion
-    "james":    "#009E73",  # green
-    "pn":       "#CC79A7",  # reddish purple
-    "pn_platt": "#E69F00",  # orange
+    "pangram":  "deepskyblue",   # blue; not present in temporal_PNU figures
+    "pu":       "steelblue", # PU + TTA in temporal_PNU
+    "james":    "burlywood", # Liang et al. 2020 in temporal_PNU
+    "pn":       "red",       # Supervised 2020 in temporal_PNU
+    "pn_platt": "red",       # supervised variant; keep the supervised hue
 }
 LABELS = {
     "pangram":  "Pangram",
     "pu":       "PU + TTA",
-    "james":    "Liang et al. 2010",
-    "pn":       "Supervised",
+    "james":    "Liang et al. 2020",
+    "pn":       "Supervised 2020",
     "pn_platt": "Supervised Platt",
 }
 
@@ -104,6 +104,115 @@ def series_for(method, pu_metric, pangram_metric):
     return years, pct, alt_pct
 
 
+
+def _bootstrap_means(values, n_bootstrap, seed):
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    if len(values) == 0:
+        return None
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(values), size=(n_bootstrap, len(values)))
+    return values[draws].mean(axis=1)
+
+
+def _chunk_values(method, year, pangram_metric):
+    """Values whose mean is plotted, one value per eval chunk.
+
+    For neural models with several seeds, first average the per-model P(AI) for a
+    chunk, then bootstrap chunks. This matches the plotted mean over seeds/chunks
+    while treating the shared eval chunk set as the sampling unit.
+    """
+    if method == "pangram":
+        path = os.path.join(PANGRAM_RAW, f"pangram_raw_{year}.csv")
+        if not os.path.exists(path):
+            return None
+        df = pd.read_csv(path)
+        if "pangram_ok" in df.columns:
+            df = df[df["pangram_ok"] == True]
+        if pangram_metric == "mean_fraction_ai" and "fraction_ai" in df.columns:
+            return pd.to_numeric(df["fraction_ai"], errors="coerce").dropna().to_numpy()
+        if pangram_metric == "frac_pred_ai" and "prediction_short" in df.columns:
+            return (df["prediction_short"].astype(str).str.lower() == "ai").astype(float).to_numpy()
+        return None
+
+    if method == "pu":
+        path = os.path.join(RESULTS, "pu_chunk_preds.csv")
+        if not os.path.exists(path):
+            return None
+        df = pd.read_csv(path)
+        df = df[df["year"] == year]
+        if df.empty or "p_ai" not in df.columns:
+            return None
+        return df.groupby("chunk_index")["p_ai"].mean().to_numpy()
+
+    if method in ("pn", "pn_platt"):
+        path = os.path.join(RESULTS, "pn_chunk_preds.csv")
+        if not os.path.exists(path):
+            return None
+        df = pd.read_csv(path)
+        df = df[df["year"] == year]
+        col = "p_ai_raw" if method == "pn" else "p_ai_platt"
+        if df.empty or col not in df.columns:
+            return None
+        return df.groupby("chunk_index")[col].mean().to_numpy()
+
+    return None
+
+
+
+def _james_error(years, pct, normalize, ci):
+    df = _read("james_mpe.csv")
+    if df is None:
+        return None
+    ci_key = f"{ci:g}"
+    lo_col, hi_col = f"mpe_l_{ci_key}", f"mpe_u_{ci_key}"
+    if lo_col not in df.columns or hi_col not in df.columns:
+        return None
+    df = df.set_index("year")
+    try:
+        lows = np.array([100.0 * float(df.loc[y, lo_col]) for y in years])
+        highs = np.array([100.0 * float(df.loc[y, hi_col]) for y in years])
+    except KeyError:
+        return None
+    vals = np.asarray(pct, dtype=float)
+    if not normalize:
+        return np.vstack([vals - lows, highs - vals])
+
+    # The James CSV keeps CI endpoints, not the bootstrap replicates. For the
+    # normalized change-vs-2020 plot, approximate the change CI by combining the
+    # year-specific and 2020 half-widths in quadrature.
+    if 2020 not in years:
+        return None
+    base_idx = years.index(2020)
+    half_widths = (highs - lows) / 2.0
+    combined = np.sqrt(half_widths ** 2 + half_widths[base_idx] ** 2)
+    combined[base_idx] = 0.0
+    return np.vstack([combined, combined])
+
+def bootstrap_error(method, years, pct, normalize, pangram_metric, n_bootstrap, ci):
+    if method == "james":
+        return _james_error(years, pct, normalize, ci)
+
+    dists = []
+    for i, year in enumerate(years):
+        values = _chunk_values(method, year, pangram_metric)
+        dist = _bootstrap_means(values, n_bootstrap, seed=1009 + 37 * year + i)
+        if dist is None:
+            return None
+        dists.append(100.0 * dist)
+
+    if normalize:
+        if 2020 not in years:
+            return None
+        base = dists[years.index(2020)]
+        dists = [dist - base for dist in dists]
+
+    alpha = (1.0 - ci) / 2.0
+    lows = np.array([np.quantile(dist, alpha) for dist in dists])
+    highs = np.array([np.quantile(dist, 1.0 - alpha) for dist in dists])
+    vals = np.asarray(pct, dtype=float)
+    return np.vstack([vals - lows, highs - vals])
+
 def _normalize(years, vals):
     """Subtract the 2020 value so the curve starts at 0 in 2020 (change vs 2020)."""
     if vals is None:
@@ -133,7 +242,9 @@ def _place_labels(ax, points, color_by_method, normalize):
 
 
 def make_plot(methods, out_stem, normalize=False, overlay_alt=False,
-              pu_metric="mean_ai_prob", pangram_metric="mean_fraction_ai"):
+              pu_metric="mean_ai_prob", pangram_metric="mean_fraction_ai",
+              error_bars=False, n_bootstrap=2500, ci=0.95, out_dir=RESULTS,
+              label_overrides=None):
     """Draw one figure for the given `methods` (a subset of ALL_METHODS).
     If `normalize`, every curve is shifted to start at 0 in 2020."""
     fig, ax = plt.subplots(figsize=(6.4, 4.6))
@@ -141,8 +252,9 @@ def make_plot(methods, out_stem, normalize=False, overlay_alt=False,
         ax.spines[s].set_visible(False)
 
     plotted, end_labels = [], []
-    for method in ALL_METHODS:            # fixed categorical order
-        if method not in methods:
+    label_overrides = label_overrides or {}
+    for method in methods:
+        if method not in ALL_METHODS:
             continue
         got = series_for(method, pu_metric, pangram_metric)
         if got is None:
@@ -151,8 +263,17 @@ def make_plot(methods, out_stem, normalize=False, overlay_alt=False,
         if normalize:
             pct, alt_pct = _normalize(years, pct), _normalize(years, alt_pct)
         c = COLORS[method]
+        yerr = None
+        if error_bars and not (method == "pu" and pu_metric != "mean_ai_prob"):
+            yerr = bootstrap_error(method, years, pct, normalize, pangram_metric,
+                                   n_bootstrap=n_bootstrap, ci=ci)
         ax.plot(years, pct, marker="o", markersize=8, linewidth=2, color=c,
-                label=LABELS[method], zorder=3, clip_on=False)
+                label=label_overrides.get(method, LABELS[method]),
+                zorder=3, clip_on=False)
+        if yerr is not None:
+            ax.errorbar(years, pct, yerr=yerr, fmt="none", ecolor=c,
+                        elinewidth=1.8, capsize=5, capthick=1.8,
+                        zorder=6, clip_on=False)
         end_labels.append((method, years[-1], pct[-1]))
         if overlay_alt and alt_pct is not None:
             ax.plot(years, alt_pct, marker="o", markersize=5, linewidth=1.5,
@@ -197,8 +318,9 @@ def make_plot(methods, out_stem, normalize=False, overlay_alt=False,
               ncol=ncol, columnspacing=1.0, handletextpad=0.5, fontsize=13)
 
     fig.tight_layout()
-    out_pdf = os.path.join(RESULTS, f"{out_stem}.pdf")
-    out_png = os.path.join(RESULTS, f"{out_stem}.png")
+    os.makedirs(out_dir, exist_ok=True)
+    out_pdf = os.path.join(out_dir, f"{out_stem}.pdf")
+    out_png = os.path.join(out_dir, f"{out_stem}.png")
     fig.savefig(out_pdf, bbox_inches="tight")
     fig.savefig(out_png, dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -210,6 +332,7 @@ BASE_METHODS = ["pangram", "pu", "james"]
 PN_METHODS = ["pangram", "pu", "james", "pn", "pn_platt"]
 PN_NO_PANGRAM = ["pu", "james", "pn", "pn_platt"]   # 4 curves, no Pangram
 PN_NO_PLATT = ["pu", "james", "pn"]                 # 3 curves, no Pangram, no Platt
+PANGRAM_SUP_PU_LIANG = ["pangram", "pn", "pu", "james"]
 FIGURES = [
     (BASE_METHODS,   "mpe_year_plot",                   False),
     (PN_METHODS,     "mpe_year_plot_pn",                False),
@@ -219,6 +342,8 @@ FIGURES = [
     (PN_NO_PANGRAM,  "mpe_year_plot_pn_nopangram_norm", True),
     (PN_NO_PLATT,    "mpe_year_plot_pn_noplatt",        False),
     (PN_NO_PLATT,    "mpe_year_plot_pn_noplatt_norm",   True),
+    (PANGRAM_SUP_PU_LIANG, "mpe_year_plot_pangram_supervised_pu_liang", False),
+    (PANGRAM_SUP_PU_LIANG, "mpe_year_plot_pangram_supervised_pu_liang_norm", True),
 ]
 
 
@@ -237,17 +362,33 @@ def main():
                     default="mean_fraction_ai")
     ap.add_argument("--overlay-alt", action="store_true",
                     help="also draw the alternate PU/Pangram metric (dashed, same hue)")
+    ap.add_argument("--error-bars", action="store_true",
+                    help="draw bootstrap error bars from saved chunk-level predictions")
+    ap.add_argument("--n-bootstrap", type=int, default=2500,
+                    help="bootstrap resamples for chunk-level confidence intervals")
+    ap.add_argument("--ci", type=float, default=0.95,
+                    help="confidence level for bootstrap intervals")
+    ap.add_argument("--out-dir", type=str, default=RESULTS,
+                    help="directory for PDF/PNG outputs")
     args = ap.parse_args()
 
     if args.all:
         for methods, stem, norm in FIGURES:
+            labels = {"pangram": "Pangram 3.3.2 2026"} if "pangram_supervised_pu_liang" in stem else None
             make_plot(methods, stem, normalize=norm, overlay_alt=args.overlay_alt,
-                      pu_metric=args.pu_metric, pangram_metric=args.pangram_metric)
+                      pu_metric=args.pu_metric, pangram_metric=args.pangram_metric,
+                      error_bars=args.error_bars,
+                      n_bootstrap=args.n_bootstrap, ci=args.ci, out_dir=args.out_dir,
+                      label_overrides=labels)
         return
 
+    labels = {"pangram": "Pangram 3.3.2 2026"} if "pangram_supervised_pu_liang" in args.out else None
     make_plot(args.methods, args.out, normalize=args.normalize,
               overlay_alt=args.overlay_alt, pu_metric=args.pu_metric,
-              pangram_metric=args.pangram_metric)
+              pangram_metric=args.pangram_metric,
+              error_bars=args.error_bars,
+              n_bootstrap=args.n_bootstrap, ci=args.ci, out_dir=args.out_dir,
+              label_overrides=labels)
 
 
 if __name__ == "__main__":

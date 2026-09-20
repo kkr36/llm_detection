@@ -39,6 +39,21 @@ def save_preds(path, pos_probs, unlabeled_probs, unlabeled_targets):
                         unlabeled_targets=unlabeled_targets)
 
 
+def _parse_seed_list(env_val):
+    """Parse a comma list with optional inclusive `a-b` ranges, e.g. "0,2,5-7" -> [0,2,5,6,7]."""
+    seeds = []
+    for tok in env_val.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            a, b = tok.split("-", 1)
+            seeds.extend(range(int(a), int(b) + 1))
+        else:
+            seeds.append(int(tok))
+    return seeds
+
+
 def update_dict(metrics_dict, metric, point, lowers, uppers):
     metrics_dict[metric] = point
     for ci in uppers:
@@ -108,8 +123,27 @@ os.makedirs(OUT_DIR, exist_ok=True)
 
 # Streaming eval (per-sample) is compute-heavy: each adapted sample does n_steps
 # backward passes. Average curves over a few seeds; expand once you've seen runtime.
-STREAM_SEEDS = [0, 1, 2]
+# DETECTOR_SEEDS selects which trained checkpoints to evaluate. PERM_SEEDS (optional)
+# independently controls the test-time stream *order* per detector, for building
+# confidence intervals from many random orderings while holding the detector fixed --
+# see model_inference_ttt.get_preds_xy_ttt_stream's `perm_seed` kwarg. Unset (default)
+# means "one run per detector, using the detector's own seed as the order seed too",
+# i.e. today's exact behavior.
+DETECTOR_SEEDS = _parse_seed_list(os.environ.get("TTT_DETECTOR_SEEDS", "0,1,2"))
+_perm_env = os.environ.get("TTT_PERM_SEEDS", "")
+PERM_SEEDS = _parse_seed_list(_perm_env) if _perm_env else None
+MULTI_PERM_MODE = PERM_SEEDS is not None
 STREAM_BATCH_SIZE = int(os.environ.get("TTT_BATCH", "32"))  # reset/grouping + adaptation batch
+# Suffix appended to output CSV/npz filenames (before the extension), so parallel SLURM
+# array tasks evaluating the same (tag, mode) with different detector/perm chunks don't
+# clobber each other's files. Empty by default -> today's exact filenames.
+FILE_SUFFIX = os.environ.get("TTT_FILE_SUFFIX", "")
+# Drop the `text` column before writing the samples CSV (cuts file size a lot at 100x the
+# row count; not needed to build the curves/CI). Default keeps today's exact columns.
+SAVE_TEXT = os.environ.get("TTT_SAVE_TEXT", "1") == "1"
+# Skip save_preds() entirely (avoids writing many near-duplicate .npz dumps that nothing
+# downstream consumes when running many permutations per detector).
+SAVE_NPZ = os.environ.get("TTT_SAVE_NPZ", "1") == "1"
 MOVING_AVG_WINDOW = 51          # smoothing for the sample-level curve
 # P-set-calibrated decision threshold: quantile of native P(AI) on known-human text.
 # 0.95 => the threshold that flags ~5% of genuine human abstracts (5% FPR operating
@@ -183,46 +217,64 @@ print(f"running modes {modes_to_run} on device={device} "
 
 for ttt_name in modes_to_run:
     ttt_cfg = ttt_modes[ttt_name]
-    samples_mode_csv = f"{OUT_DIR}/logging_accuracy_xz_TTT_rewrite_Z_samples_{tag}_{ttt_name}.csv"
-    metrics_mode_csv = f"{OUT_DIR}/logging_accuracy_xz_TTT_rewrite_Z_metrics_{tag}_{ttt_name}.csv"
+    samples_mode_csv = f"{OUT_DIR}/logging_accuracy_xz_TTT_rewrite_Z_samples_{tag}_{ttt_name}{FILE_SUFFIX}.csv"
+    metrics_mode_csv = f"{OUT_DIR}/logging_accuracy_xz_TTT_rewrite_Z_metrics_{tag}_{ttt_name}{FILE_SUFFIX}.csv"
     print(f"\n===== ttt_mode={ttt_name} on {eval_col} ({gran}-level) =====")
 
     preds_p_list, preds_u_list, u_targets_list = [], [], []
     mode_records = []
-    for seed in STREAM_SEEDS:
-        net = load_net(seed)
-        pos_probs, unlabeled_probs, unlabeled_targets, records_df, pset_pai = get_preds_xy_ttt_stream(
-            net, device, test_alpha, flip, seed, sentence, clean, eval_col, ttt_cfg, growth=GROWTH)
-        save_preds(
-            f"{PREDS_BASE}/ttt/{ttt_name}/PN_TTT/{eval_col}/seed_{seed}.npz",
-            pos_probs, unlabeled_probs, unlabeled_targets,
-        )
-        preds_p_list.append(pos_probs)
-        preds_u_list.append(unlabeled_probs)
-        u_targets_list.append(unlabeled_targets)
+    for detector_seed in DETECTOR_SEEDS:
+        net = load_net(detector_seed)
+        # Reuse `net` across every perm_seed for this detector: ttt_stream_predict /
+        # ttt_batch_stream_predict snapshot the trained weights at the start of each call
+        # and restore them at the end, so each permutation run starts clean without
+        # reloading the checkpoint from disk.
+        for perm_seed in (PERM_SEEDS if MULTI_PERM_MODE else [None]):
+            pos_probs, unlabeled_probs, unlabeled_targets, records_df, pset_pai = get_preds_xy_ttt_stream(
+                net, device, test_alpha, flip, detector_seed, sentence, clean, eval_col, ttt_cfg,
+                growth=GROWTH, perm_seed=perm_seed)
+            if SAVE_NPZ:
+                npz_suffix = f"_perm_{perm_seed}" if perm_seed is not None else ""
+                save_preds(
+                    f"{PREDS_BASE}/ttt/{ttt_name}/PN_TTT/{eval_col}/seed_{detector_seed}{npz_suffix}.npz",
+                    pos_probs, unlabeled_probs, unlabeled_targets,
+                )
+            preds_p_list.append(pos_probs)
+            preds_u_list.append(unlabeled_probs)
+            u_targets_list.append(unlabeled_targets)
 
-        # Two label-free calibrated thresholds in native P(AI) space:
-        #  - prevalence-matched (headline): median of the stream's P(AI); since the test
-        #    set is 50/50 (test_alpha=0.5) this is the balanced operating point, so
-        #    accuracy tracks AUC. Used for correct_cal + the calibrated-accuracy curves.
-        #  - P-set 5% FPR: CAL_TAU-quantile of P(AI) on known-human text (strict detector
-        #    operating point) -> honest "how much AI is actually caught" number.
-        thr_bal = float(np.median(records_df["prob_ai"].values))
-        thr_fpr = float(np.quantile(pset_pai, CAL_TAU))
-        is_ai = (records_df["target"].values == 1).astype(int)
-        records_df["cal_threshold"] = thr_bal
-        records_df["pred_ai_cal"] = (records_df["prob_ai"].values > thr_bal).astype(int)
-        records_df["correct_cal"] = (records_df["pred_ai_cal"].values == is_ai).astype(int)
-        records_df["correct_cal_fpr5"] = (
-            (records_df["prob_ai"].values > thr_fpr).astype(int) == is_ai).astype(int)
+            # Two label-free calibrated thresholds in native P(AI) space:
+            #  - prevalence-matched (headline): median of the stream's P(AI); since the test
+            #    set is 50/50 (test_alpha=0.5) this is the balanced operating point, so
+            #    accuracy tracks AUC. Used for correct_cal + the calibrated-accuracy curves.
+            #  - P-set 5% FPR: CAL_TAU-quantile of P(AI) on known-human text (strict detector
+            #    operating point) -> honest "how much AI is actually caught" number.
+            thr_bal = float(np.median(records_df["prob_ai"].values))
+            thr_fpr = float(np.quantile(pset_pai, CAL_TAU))
+            is_ai = (records_df["target"].values == 1).astype(int)
+            records_df["cal_threshold"] = thr_bal
+            records_df["pred_ai_cal"] = (records_df["prob_ai"].values > thr_bal).astype(int)
+            records_df["correct_cal"] = (records_df["pred_ai_cal"].values == is_ai).astype(int)
+            records_df["correct_cal_fpr5"] = (
+                (records_df["prob_ai"].values > thr_fpr).astype(int) == is_ai).astype(int)
 
-        records_df.insert(0, "strategy", ttt_name)
-        records_df.insert(1, "seed", seed)
-        records_df["eval_llm"] = eval_col
-        records_df["granularity"] = gran
-        mode_records.append(records_df)
-        # incrementally persist so progress survives a crash
-        pd.concat(mode_records, ignore_index=True).to_csv(samples_mode_csv, index=False)
+            records_df.insert(0, "strategy", ttt_name)
+            # `seed` stays the grouping/replicate axis every downstream consumer (plotting,
+            # cal_threshold averaging) already averages over. Legacy mode (PERM_SEEDS unset):
+            # seed == detector_seed exactly as before. Multi-perm mode: a flattened unique id
+            # per (detector, perm) replicate, so the existing groupby("seed") machinery pools
+            # all replicates into one curve+CI with no plotting-code changes to the grouping axis.
+            seed_col = (detector_seed * 100000 + perm_seed) if MULTI_PERM_MODE else detector_seed
+            records_df.insert(1, "seed", seed_col)
+            records_df["detector_seed"] = detector_seed
+            records_df["perm_seed"] = perm_seed if perm_seed is not None else detector_seed
+            records_df["eval_llm"] = eval_col
+            records_df["granularity"] = gran
+            if not SAVE_TEXT and "text" in records_df.columns:
+                records_df = records_df.drop(columns=["text"])
+            mode_records.append(records_df)
+            # incrementally persist so progress survives a crash
+            pd.concat(mode_records, ignore_index=True).to_csv(samples_mode_csv, index=False)
 
     metrics = get_metrics(preds_p_list, preds_u_list, u_targets_list,
                           test_cis=test_cis, n_bootstrap=2500)
@@ -235,7 +287,9 @@ for ttt_name in modes_to_run:
         "learning_method": "PN_TTT", "ttt_mode": ttt_name, "data_type": "xy",
         "eval_llm": eval_col, "granularity": gran, "test_alpha": test_alpha,
         "flip": flip, "clean": clean, "sentence": sentence, "epochs": epochs,
-        "ttt_cfg": str(ttt_cfg), "n_seeds": len(STREAM_SEEDS),
+        "ttt_cfg": str(ttt_cfg), "n_seeds": recs["seed"].nunique(),
+        "n_detector_seeds": len(DETECTOR_SEEDS),
+        "n_perm_seeds": len(PERM_SEEDS) if MULTI_PERM_MODE else 1,
     }
     row = {}
     row.update(info)

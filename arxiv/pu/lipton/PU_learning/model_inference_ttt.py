@@ -120,12 +120,20 @@ class _OrderedStream(torch.utils.data.Dataset):
         return i, torch.as_tensor(self.packed[i], dtype=torch.float), 1, int(self.tt[i])
 
 
-def _build_gradual_order(seed, sentence, clean, growth, batch_size):
+def _build_gradual_order(seed, sentence, clean, growth, batch_size, perm_seed=None):
     """Gradual-shift U-stream: interleaved human/AI batches (16 human + 16 AI per 32-batch),
     where the AI half of batch b draws rewrite_Z with probability _frac_z(b/B, growth) and
     rewrite_X otherwise. Same source rows as get_u_data_xy (cal split rows 500:), so it's
     comparable to the non-gradual runs. Returns (texts, true_targets{0=human,1=ai},
-    ai_source{'human','X','Z'}, n_batches)."""
+    ai_source{'human','X','Z'}, n_batches).
+
+    `seed` controls which rows are in the held-out block (must stay tied to the detector's own
+    training seed so the block stays disjoint from that detector's training rows). `perm_seed`
+    (default None -> falls back to `seed`, i.e. today's exact behavior) independently controls
+    only the within-pool shuffle order below -- it changes which text lands in which stream
+    position, never how many Z-slots a given batch gets (that's fixed by _frac_z(b/n_batches,
+    growth) below, purely a function of batch index), so the g50 linear-ramp / g00-all-X /
+    g100-all-Z guarantees hold for any perm_seed."""
     data_path = _xy_eval_parquet()
     arxiv = pd.read_parquet(data_path).sample(frac=1, random_state=seed).reset_index(drop=True)
     # Held-out block = last 2000 rows (disjoint from this seed's train rows [0:8000]).
@@ -147,7 +155,7 @@ def _build_gradual_order(seed, sentence, clean, growth, batch_size):
         az, _ = split_into_sentences(az, [0] * len(az))
     if clean:
         human, ax, az = clean_text(human), clean_text(ax), clean_text(az)
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(perm_seed if perm_seed is not None else seed)
     for pool in (human, ax, az):
         rng.shuffle(pool)
 
@@ -187,7 +195,7 @@ def _build_gradual_order(seed, sentence, clean, growth, batch_size):
 
 
 def get_preds_xy_ttt_stream(net, device, test_alpha, flip, seed, sentence, clean,
-                            llm_col, ttt_cfg, order="interleave", growth=None):
+                            llm_col, ttt_cfg, order="interleave", growth=None, perm_seed=None):
     """Streaming variant used for continual-learning curves. Identical P/U data
     construction to model_inference.get_preds_xy (the exact eval used by
     prepare_optimization.py): same _xy_eval_parquet, last-2000-row cal split, P-set =
@@ -224,7 +232,8 @@ def get_preds_xy_ttt_stream(net, device, test_alpha, flip, seed, sentence, clean
     bs = int(ttt_cfg.get("batch_size", 32))
     if growth is not None:
         # Gradual-shift stream: AI half of each batch ramps rewrite_X -> rewrite_Z.
-        g_texts, g_tt, g_src, _nb = _build_gradual_order(seed, sentence, clean, growth, bs)
+        g_texts, g_tt, g_src, _nb = _build_gradual_order(seed, sentence, clean, growth, bs,
+                                                          perm_seed=perm_seed)
         packed = transform(g_texts)
         stream_loader = torch.utils.data.DataLoader(
             _OrderedStream(packed, g_tt), batch_size=bs, shuffle=False)
@@ -278,6 +287,8 @@ def get_preds_xy_ttt_stream(net, device, test_alpha, flip, seed, sentence, clean
     })
     if stream_src is not None:                 # gradual regime: record X vs Z per AI item
         records_df["ai_source"] = [stream_src[i] for i in text_index]
+    if perm_seed is not None:
+        records_df["perm_seed"] = perm_seed
 
     # ---- aggregate-metric arrays follow prepare_optimization's flip convention ----
     unlabeled_probs = probs_native.copy()

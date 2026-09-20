@@ -11,11 +11,10 @@ detected. Cells are AUC.
 
 The story is robustness: a robust zero-shot detector would be uniformly high
 across generators. Instead AUC swings from ~0.99 (Llama) down THROUGH 0.5
-(useless) to ~0.25 (Codex, anti-correlated -- its text looks *more* human than
-real humans to the detector). So AUC is a POLARITY quantity pivoting at 0.5, and
-the color is a diverging map centered there: blue = works, gray = chance (0.5),
-red = worse than chance. Every cell is also annotated, so identity never rests on
-color alone.
+(useless) to ~0.25 (GPT 5.5, anti-correlated -- its text looks *more* human than
+real humans to the detector). Color uses the same AUC scale as the PU-learning
+heatmaps (YlOrBr, scaled to the data range). Every cell is also annotated, so
+identity never rests on color alone.
 
 AUC is invariant to the score->prob variant (raw/platt/oracle all share the
 canonical -d ranking), so we read the FastDetectGPT-raw rows only.
@@ -29,7 +28,7 @@ import os
 import matplotlib as mpl
 mpl.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.colors import LinearSegmentedColormap, Normalize
+from matplotlib.colors import Normalize
 import numpy as np
 import pandas as pd
 
@@ -37,23 +36,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.dirname(HERE)
 VARIANT = "FastDetectGPT-raw"   # AUC identical across variants
 
-# ---- validated diverging palette (dataviz skill reference instance) ----
-POLE_LOW = "#d03b3b"    # red  -> low AUC / anti-correlated / detector fails
-MID = "#f0efec"         # neutral gray midpoint == chance (0.5)
-POLE_HIGH = "#2a78d6"   # blue -> high AUC / detector works
 SURFACE = "#fcfcfb"
 INK = "#0b0b0b"
-INK_MUTED = "#52514e"
-
-
-def diverging_at(lo, hi, center=0.5):
-    """A red->gray->blue map on a plain [lo,hi] Normalize, with the gray midpoint
-    pinned to `center` (=chance, 0.5). Plain Normalize keeps the colorbar well-behaved
-    (TwoSlopeNorm's nonlinear axis breaks colorbar tick placement)."""
-    frac = (center - lo) / (hi - lo)
-    cmap = LinearSegmentedColormap.from_list(
-        "auc_div", [(0.0, POLE_LOW), (frac, MID), (1.0, POLE_HIGH)])
-    return cmap, Normalize(vmin=lo, vmax=hi)
 
 # short, readable labels for the reference-model configs
 REF_LABEL = {
@@ -73,7 +57,7 @@ LLM_LABEL = {
     "GPT OSS 120b": "GPT-OSS 120B",
     "Gemini 3 Preview": "Gemini 3",
     "Qwen": "Qwen",
-    "Codex": "Codex",
+    "Codex": "GPT 5.5",
 }
 
 
@@ -137,40 +121,25 @@ def main():
     sent = sent.reindex(columns=order)
     abst = abst.reindex(columns=order)
 
-    # one diverging colormap+norm across both panels, gray pinned at 0.5 == chance
-    lo = float(min(np.nanmin(sent.values), np.nanmin(abst.values)))
-    hi = float(max(np.nanmax(sent.values), np.nanmax(abst.values)))
-    cmap, norm = diverging_at(lo, hi, center=0.5)
+    # Same AUC color scale as the PU-learning heatmaps (binary-metric convention):
+    # sequential YlOrBr, scaled to the data range with a 5% margin.
+    data_min = float(min(np.nanmin(sent.values), np.nanmin(abst.values)))
+    data_max = float(max(np.nanmax(sent.values), np.nanmax(abst.values)))
+    margin = max((data_max - data_min) * 0.05, 0.01)
+    vmin, vmax = max(0.0, data_min - margin), min(1.0, data_max + margin)
+    cmap = plt.get_cmap("YlOrBr")
+    norm = Normalize(vmin=vmin, vmax=vmax)
 
-    fig = plt.figure(figsize=(9.2, 6.6), facecolor=SURFACE)
+    fig = plt.figure(figsize=(9.2, 6.6))
     gs = fig.add_gridspec(2, 1, height_ratios=[sent.shape[0], abst.shape[0]],
-                          hspace=0.30, left=0.26, right=0.97, top=0.85, bottom=0.20)
+                          hspace=0.30, left=0.26, right=0.97, top=0.95, bottom=0.10)
     ax_s = fig.add_subplot(gs[0]); ax_a = fig.add_subplot(gs[1])
     draw_panel(ax_s, sent, cmap, norm, "Sentence level", show_xlabels=False)
-    mesh = draw_panel(ax_a, abst, cmap, norm, "Abstract level", show_xlabels=True)
-
-    fig.suptitle("Fast-DetectGPT AUC by test LLM — robustness across generators",
-                 fontsize=15, fontweight="bold", color=INK, x=0.26, ha="left", y=0.95)
-
-    # shared horizontal colorbar spanning both panels; use the mesh itself as the mappable
-    # (a bare ScalarMappable + TwoSlopeNorm renders empty and warns), single-line ticks.
-    cb = fig.colorbar(mesh, ax=[ax_s, ax_a], orientation="horizontal",
-                      fraction=0.06, pad=0.14, aspect=42)
-    cb.set_ticks([round(lo, 2), 0.5, round(hi, 2)])
-    cb.set_ticklabels([f"{lo:.2f}", "0.50", f"{hi:.2f}"])
-    cb.ax.tick_params(labelsize=10, length=0, colors=INK_MUTED)
-    cb.set_label("AUROC — 0.50 = chance; below 0.50, rewrites look more human than real humans",
-                 fontsize=9.5, color=INK_MUTED, labelpad=8)
-    cb.outline.set_visible(False)
-    # pole words at the two ends, in the pole hues (identity beyond color alone)
-    cb.ax.text(-0.012, 0.5, "anti-correlated", transform=cb.ax.transAxes,
-               fontsize=9, color=POLE_LOW, ha="right", va="center")
-    cb.ax.text(1.012, 0.5, "reliable", transform=cb.ax.transAxes,
-               fontsize=9, color=POLE_HIGH, ha="left", va="center")
+    draw_panel(ax_a, abst, cmap, norm, "Abstract level", show_xlabels=True)
 
     for ext in ("pdf", "png"):
         out = os.path.join(HERE, f"fastdetect_robustness.{ext}")
-        fig.savefig(out, dpi=200, facecolor=SURFACE, bbox_inches="tight")
+        fig.savefig(out, dpi=200, bbox_inches="tight", transparent=True)
         print("wrote", out)
 
 

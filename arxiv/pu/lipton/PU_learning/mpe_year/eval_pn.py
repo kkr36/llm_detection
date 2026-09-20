@@ -101,18 +101,21 @@ def make_calib_loader(scale_year, seed):
 
 
 @torch.no_grad()
-def mean_p_ai(model, loader, device, already_prob):
-    """Average P(AI) over the loader. If `already_prob`, the model already returns
-    calibrated probabilities (Platt) so take column 0 directly; otherwise softmax
-    the logits and take column 0 (the P(AI)=softmax[:,0] convention)."""
-    tot, n = 0.0, 0
+def p_ai_values(model, loader, device, already_prob):
+    """Return P(AI) for each chunk in loader order."""
+    vals = []
     for _, inputs, _, _ in loader:
         inputs = inputs.to(device)
         out = model(inputs)
         p_ai = out[:, 0] if already_prob else torch.softmax(out, dim=-1)[:, 0]
-        tot += float(p_ai.sum().cpu())
-        n += p_ai.shape[0]
-    return tot / max(1, n)
+        vals.extend(float(x) for x in p_ai.detach().cpu().numpy())
+    return np.asarray(vals, dtype=float)
+
+
+def mean_p_ai(model, loader, device, already_prob):
+    """Average P(AI) over the loader."""
+    vals = p_ai_values(model, loader, device, already_prob)
+    return float(vals.mean()) if len(vals) else 0.0
 
 
 def main():
@@ -136,6 +139,7 @@ def main():
         print(f"[{year}] |eval human chunks| = {len(chunks)}")
 
     rows = []
+    pred_rows = []
     for seed in args.seeds:
         ckpt = pn_checkpoint(args.pn_root, seed)
         print(f"\n=== seed {seed}: {ckpt} ===")
@@ -148,16 +152,29 @@ def main():
         platt_net.eval()
 
         for year in YEARS:
-            raw = mean_p_ai(net, eval_loaders[year], device, already_prob=False)
-            cal = mean_p_ai(platt_net, eval_loaders[year], device, already_prob=True)
+            raw_vals = p_ai_values(net, eval_loaders[year], device, already_prob=False)
+            cal_vals = p_ai_values(platt_net, eval_loaders[year], device, already_prob=True)
+            raw = float(raw_vals.mean()) if len(raw_vals) else 0.0
+            cal = float(cal_vals.mean()) if len(cal_vals) else 0.0
             rows.append({"method": "pn", "seed": seed, "year": year,
                          "mean_ai_prob": raw, "mean_ai_prob_platt": cal,
                          "n_eval_chunks": n_eval[year], "model_path": ckpt})
+            for chunk_index, (raw_p, cal_p) in enumerate(zip(raw_vals, cal_vals)):
+                pred_rows.append({
+                    "method": "pn",
+                    "seed": seed,
+                    "year": year,
+                    "chunk_index": chunk_index,
+                    "p_ai_raw": float(raw_p),
+                    "p_ai_platt": float(cal_p),
+                    "model_path": ckpt,
+                })
             print(f"  [{year}] raw mean P(AI)={raw:.4f}   platt mean P(AI)={cal:.4f}")
 
     per_model = pd.DataFrame(rows)
     out_dir = os.path.join(PU_ROOT, "mpe_year", "results")
     per_model.to_csv(os.path.join(out_dir, "pn_mpe_per_model.csv"), index=False)
+    pd.DataFrame(pred_rows).to_csv(os.path.join(out_dir, "pn_chunk_preds.csv"), index=False)
 
     # Average over seeds per year -> two summary CSVs shaped like pu_mpe.csv, so
     # the plotter can read them the same way (method, year, mean_ai_prob, ...).
@@ -176,7 +193,7 @@ def main():
     pn.to_csv(os.path.join(out_dir, "pn_mpe.csv"), index=False)
     pn_platt.to_csv(os.path.join(out_dir, "pn_platt_mpe.csv"), index=False)
 
-    print("\nSaved -> pn_mpe.csv, pn_platt_mpe.csv, pn_mpe_per_model.csv")
+    print("\nSaved -> pn_mpe.csv, pn_platt_mpe.csv, pn_mpe_per_model.csv, pn_chunk_preds.csv")
     print("PN (raw):\n" + pn.to_string(index=False))
     print("PN (platt):\n" + pn_platt.to_string(index=False))
 
