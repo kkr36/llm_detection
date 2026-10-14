@@ -12,7 +12,11 @@ Everything here only *adds* files and *imports* existing building blocks
 Per year: `/share/garg/arxiv_kaggle/multillm/data_raw/arxiv_{year}_ai_cs._10000_fronthalf.parquet`
 (10,000 rows). Each row has `human_abstract` plus exactly one of 4 LLM *mirror*
 rewrites (round-robin over `Llama 3.3 70b Instruct`, `Gemini 3 Preview`,
-`GPT OSS 120b`, `Gemini 2.5 Flash`).
+`GPT OSS 120b`, `Gemini 2.5 Flash`). **Note:** despite its column name, the `GPT OSS 120b`
+column in these plain `_fronthalf` parquets holds **gpt-oss-20b** output (the 2020 column is
+byte-identical to the `GPT OSS 20b` column of `arxiv_2020_ai_cs._10000_fronthalf_120b.parquet`;
+~8.5 sentences/abstract, vs ~14 for true gpt-oss-120b). The paper therefore calls it gpt-oss-20b.
+The column name is kept only because existing code reads it by that name.
 
 - **Train** = first **8,000** rows (mirrors = AI positives, `human_abstract` = negatives/unlabeled).
 - **Eval**  = last **2,000** rows, scored on the **`human_abstract`** column only.

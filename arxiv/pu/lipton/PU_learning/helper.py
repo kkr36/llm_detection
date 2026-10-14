@@ -513,7 +513,7 @@ def get_dataset(data_dir, data_type, net_type, device, alpha, beta, batch_size, 
     return p_trainloader, u_trainloader, p_validloader, u_validloader, p_calloader, u_calloader, net, X, Y, p_validdata, u_validdata, u_traindata
 
 
-def get_PNU_dataset(data_dir, data_type, net_type, device, alpha, beta, batch_size, year, sentence, ft, clean, gemini, flip, combine, add, seed, llm=None, n_labeled=0):
+def get_PNU_dataset(data_dir, data_type, net_type, device, alpha, beta, batch_size, year, sentence, ft, clean, gemini, flip, combine, add, seed, llm=None, n_labeled=0, codex=False):
 
     p_trainloader = None
     n_trainloader = None
@@ -573,14 +573,17 @@ def get_PNU_dataset(data_dir, data_type, net_type, device, alpha, beta, batch_si
 
     elif "llm_type_" in data_type:
         llm_key = data_type.split("llm_type_")[-1].replace("_", " ")
-        data_path = (
-            f"{data_dir}/multillm/data_raw/arxiv_{year}_ai_cs._10000_fronthalf_120b_qwen.parquet"
-            if not gemini
-            else f"{data_dir}/multillm/data_raw/arxiv_{year}_ai_cs._10000_fronthalf_gemini_full.parquet"
-        )
+        if codex:
+            data_path = f"{data_dir}/multillm/data_raw/arxiv_{year}_ai_cs._10000_fronthalf_120b_qwen_codex.parquet"
+        else:
+            data_path = (
+                f"{data_dir}/multillm/data_raw/arxiv_{year}_ai_cs._10000_fronthalf_120b_qwen.parquet"
+                if not gemini
+                else f"{data_dir}/multillm/data_raw/arxiv_{year}_ai_cs._10000_fronthalf_gemini_full.parquet"
+            )
 
-        train_texts, train_labels = read_arxiv_split_llm_PNU(data_path, llm_key, "train", sentence, alpha, gemini, flip, seed, n_labeled=n_labeled)
-        test_texts,  test_labels  = read_arxiv_split_llm_PNU(data_path, llm_key, "val", sentence, alpha, gemini, flip, seed)
+        train_texts, train_labels = read_arxiv_split_llm_PNU(data_path, llm_key, "train", sentence, alpha, gemini, flip, seed, n_labeled=n_labeled, codex=codex)
+        test_texts,  test_labels  = read_arxiv_split_llm_PNU(data_path, llm_key, "val", sentence, alpha, gemini, flip, seed, codex=codex)
         if clean:
             train_texts = clean_text(train_texts)
             test_texts  = clean_text(test_texts)

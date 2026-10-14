@@ -1,11 +1,15 @@
 """Codex heatmaps: same form as plot_helper/plot_heatmaps.py::make_heatmap, but
 
   * Codex is added as a new train row (PN block) and new test column,
-  * the "all" column is dropped (its models predate Codex and weren't retrained),
-  * the PNU row is dropped for the same reason (no Codex PNU models).
+  * the "all" column is dropped (its models predate Codex and weren't retrained).
 
 Reads logging_accuracy_llm_codex_remade.csv (produced by prepare_heatmap_codex.py)
-and writes one heatmap PDF per metric, mirroring the original styling.
+for the PN/PU rows, and the PNU CSVs (the original 3 plus
+logging_accuracy_llm_pnu_codex.csv, produced by prepare_heatmap_pnu_codex.py)
+for the "PNU + TTA" row (see _get_pnu_row below, a Codex-scoped copy of
+plot_heatmaps.py::_get_pnu_row that leaves that module's own non-Codex
+figures untouched), and writes one heatmap PDF per metric, mirroring the
+original styling.
 """
 import os
 import math
@@ -19,6 +23,7 @@ import seaborn as sns
 from plot_heatmaps import (
     orange_white_purple, fmt, binary_metrics, diverging_metrics, name_to_name,
     add_accuracy_cols, reverse_bias, reverse_plugin, plot_metrics,
+    _PNU_FILES, _TRAIN_TO_SPACE_PNU,
 )
 
 matplotlib.rc('font', **{'weight': 'bold', 'size': 37})
@@ -46,9 +51,62 @@ input_file = "../logging_accuracy_llm_codex_remade.csv"
 output_folder = input_file.split("/")[-1].split(".csv")[0] + "_paper"
 os.makedirs(output_folder, exist_ok=True)
 
+# Codex-scoped "PNU + TTA" row: same averaging logic as
+# plot_heatmaps.py::_get_pnu_row/_get_pnu_df, but reading the 3 original PNU
+# CSVs *plus* logging_accuracy_llm_pnu_codex.csv (produced by
+# prepare_heatmap_pnu_codex.py), and mapping "Codex" -> "Codex". Kept local
+# (not merged into plot_heatmaps.py's shared _PNU_FILES/_TRAIN_TO_SPACE_PNU)
+# so this doesn't change plot_heatmaps.py's own non-Codex heatmaps if they're
+# regenerated later.
+_CODEX_PNU_FILES = _PNU_FILES + ["../logging_accuracy_llm_pnu_codex.csv"]
+_CODEX_TRAIN_TO_SPACE_PNU = {**_TRAIN_TO_SPACE_PNU, "Codex": "Codex"}
+_codex_pnu_df_cache = None
+
+
+def _get_codex_pnu_df():
+    global _codex_pnu_df_cache
+    if _codex_pnu_df_cache is not None:
+        return _codex_pnu_df_cache
+    try:
+        dfs = [pd.read_csv(f) for f in _CODEX_PNU_FILES if os.path.exists(f)]
+        df = pd.concat(dfs, ignore_index=True)
+        df = add_accuracy_cols(df)
+        df = reverse_bias(reverse_plugin(df))
+        df["llm1_norm"] = df["train_llm"].str.split("|").str[0].map(_CODEX_TRAIN_TO_SPACE_PNU)
+        df["llm2_norm"] = df["train_llm"].str.split("|").str[1].map(_CODEX_TRAIN_TO_SPACE_PNU)
+        _codex_pnu_df_cache = df
+    except Exception:
+        pass
+    return _codex_pnu_df_cache
+
+
+def _get_pnu_row(metric, col_order, ci_level=0.95):
+    """For each LLM column, average metric over all PNU models where that LLM is llm2."""
+    lower_col = f"{metric}_l_{ci_level}"
+    upper_col = f"{metric}_u_{ci_level}"
+
+    out_point = pd.Series(np.nan, index=col_order, name="PNU + TTA")
+    out_lower = out_point.copy()
+    out_upper = out_point.copy()
+
+    pnu_df = _get_codex_pnu_df()
+    if pnu_df is not None:
+        sub = pnu_df[pnu_df["test_llm"] == pnu_df["llm2_norm"]]
+        for llm in col_order:
+            col_rows = sub[(sub["llm2_norm"] == llm) & (sub["llm1_norm"] != llm)]
+            if len(col_rows) > 0:
+                if metric in col_rows.columns:
+                    out_point[llm] = col_rows[metric].mean(skipna=True)
+                if lower_col in col_rows.columns:
+                    out_lower[llm] = col_rows[lower_col].mean(skipna=True)
+                if upper_col in col_rows.columns:
+                    out_upper[llm] = col_rows[upper_col].mean(skipna=True)
+
+    return out_point, out_lower, out_upper
+
 
 def build_heatmap_df(df, metric, col_order, ci_level=0.95):
-    """PN block (col_order x col_order) + Avg off-diagonal row + PU diagonal row."""
+    """PN block (col_order x col_order) + Avg off-diagonal row + PU diagonal row + PNU+TTA row."""
     lower_col = f"{metric}_l_{ci_level}"
     upper_col = f"{metric}_u_{ci_level}"
 
@@ -91,9 +149,12 @@ def build_heatmap_df(df, metric, col_order, ci_level=0.95):
     avg_upper = pn_no_diag_upper.mean(axis=0, skipna=True)
     avg_point.name = avg_lower.name = avg_upper.name = "Avg. Supervised OOD"
 
-    point_df = pd.concat([pn_point, avg_point.to_frame().T, pu_point])
-    lower_df = pd.concat([pn_lower, avg_lower.to_frame().T, pu_lower])
-    upper_df = pd.concat([pn_upper, avg_upper.to_frame().T, pu_upper])
+    # -------- PNU + TTA row --------
+    pnu_point_s, pnu_lower_s, pnu_upper_s = _get_pnu_row(metric, col_order, ci_level)
+
+    point_df = pd.concat([pn_point, avg_point.to_frame().T, pu_point, pnu_point_s.to_frame().T])
+    lower_df = pd.concat([pn_lower, avg_lower.to_frame().T, pu_lower, pnu_lower_s.to_frame().T])
+    upper_df = pd.concat([pn_upper, avg_upper.to_frame().T, pu_upper, pnu_upper_s.to_frame().T])
     return point_df, lower_df, upper_df
 
 
@@ -150,8 +211,8 @@ def make_heatmap_codex(df, metrics, title=False):
             matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x))
         )
 
-        # Layout rows: [n_llm PN rows][avg row][PU row]
-        n_total = n_llm + 2
+        # Layout rows: [n_llm PN rows][avg row][PU row][PNU row]
+        n_total = n_llm + 3
         n_cols = len(plot_df.columns)
 
         # Thick line between PN block and the avg row
@@ -198,7 +259,7 @@ def make_heatmap_codex(df, metrics, title=False):
 
 def make_heatmap_ci_codex(df, metrics, title=False, point_fontsize=30, ci_fontsize=25):
     """Codex version of plot_heatmaps.make_heatmap_ci: single heatmap per metric with
-    the point estimate + 95% CI drawn in each cell (two font sizes). No "all", no PNU.
+    the point estimate + 95% CI drawn in each cell (two font sizes). No "all" column.
     Used for the standalone AI-recall (tnr) figure -> heatmap_{metric}_with_ci.pdf."""
     col_order = LLMS_CODEX
     n_llm = len(col_order)
@@ -259,8 +320,8 @@ def make_heatmap_ci_codex(df, metrics, title=False, point_fontsize=30, ci_fontsi
             matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x))
         )
 
-        # Layout rows: [n_llm PN rows][avg row][PU row]
-        n_total = n_llm + 2
+        # Layout rows: [n_llm PN rows][avg row][PU row][PNU row]
+        n_total = n_llm + 3
         n_cols = len(plot_df.columns)
 
         # Thick line between PN block and avg row
@@ -307,7 +368,7 @@ def make_heatmap_ci_codex(df, metrics, title=False, point_fontsize=30, ci_fontsi
 
 def make_heatmap_grid_codex(df, metrics, title=True, fname="heatmap_grid.pdf"):
     """Codex version of plot_heatmaps.make_heatmap_grid: one PDF with a subplot per
-    metric. No "all", no PNU row. Saves titled/<fname> (title=True)."""
+    metric. No "all" column. Saves titled/<fname> (title=True)."""
     col_order = LLMS_CODEX
     n_llm = len(col_order)
 
@@ -368,10 +429,11 @@ def make_heatmap_grid_codex(df, metrics, title=True, fname="heatmap_grid.pdf"):
                 matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x))
             )
 
-            # Layout rows: [n_llm PN rows][avg row][PU row]
+            # Layout rows: [n_llm PN rows][avg row][PU row][PNU row]
             _n_total = len(plot_df_r)
             _n_cols_h = len(plot_df_r.columns)
-            _sep_y = _n_total - 1  # boundary between avg and PU row
+            _sep_y = _n_total - 2   # boundary between avg and PU row
+            _thick_y = _n_total - 3  # boundary between PN block and avg row
             _gap_h = 0.20
             ax.add_patch(plt.Rectangle(
                 (0, _sep_y - _gap_h / 2), _n_cols_h, _gap_h,
@@ -380,7 +442,7 @@ def make_heatmap_grid_codex(df, metrics, title=True, fname="heatmap_grid.pdf"):
             ))
             ax.axhline(y=_sep_y - _gap_h / 2, color="black", linewidth=0.8, zorder=4)
             ax.axhline(y=_sep_y + _gap_h / 2, color="black", linewidth=0.8, zorder=4)
-            ax.axhline(y=_n_total - 2, color="black", linewidth=2, zorder=4)  # PN | avg
+            ax.axhline(y=_thick_y, color="black", linewidth=2, zorder=4)  # PN | avg
 
             ax.set_title(name_to_name.get(metric, metric), fontsize=12 + 15, fontweight="bold")
             ax.set_xlabel("Test LLM", fontsize=9 + 15)

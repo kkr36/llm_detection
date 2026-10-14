@@ -41,6 +41,8 @@ YEARS = [2020, 2023, 2025]
 
 # The 4 LLM mirror columns present in every arxiv_{year}_ai_cs._10000_fronthalf.parquet
 # (verified identical across 2020/2023/2025).
+# NOTE: the column named "GPT OSS 120b" in these parquets actually contains gpt-oss-20b output
+# (identical to the "GPT OSS 20b" column of the 2020 _fronthalf_120b parquet); the name is a legacy label.
 LLM_COLS = ["Llama 3.3 70b Instruct", "Gemini 3 Preview", "GPT OSS 120b", "Gemini 2.5 Flash"]
 
 N_TRAIN = 8000     # first 8,000 rows -> training pool

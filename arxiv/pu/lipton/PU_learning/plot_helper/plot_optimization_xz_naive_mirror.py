@@ -100,17 +100,24 @@ def merge_v2_over_base(base: pd.DataFrame, v2: pd.DataFrame) -> pd.DataFrame:
     return merged
 
 def swap_method_tpr_tnr(df, method, ci_level=0.95):
-    """Apply Pangram's label-orientation correction to one named version."""
+    """Apply Pangram's label-orientation correction to one named version.
+
+    Swaps tpr<->tnr AND fpr<->fnr (and their CIs) so the pairs stay
+    consistent -- add_accuracy_cols computes accuracy from (tpr, fpr), and
+    if only tpr/tnr were swapped while fpr/fnr were left alone, that
+    formula silently produces a nonsensical ~1.0 balanced accuracy for
+    this method.
+    """
     df = df.copy()
     ci = str(ci_level)
     mask = df["learning_method"] == method
-    for tpr_col, tnr_col in zip(
-        ["tpr", f"tpr_l_{ci}", f"tpr_u_{ci}"],
-        ["tnr", f"tnr_l_{ci}", f"tnr_u_{ci}"],
+    for a_col, b_col in zip(
+        ["tpr", f"tpr_l_{ci}", f"tpr_u_{ci}", "fpr", f"fpr_l_{ci}", f"fpr_u_{ci}"],
+        ["tnr", f"tnr_l_{ci}", f"tnr_u_{ci}", "fnr", f"fnr_l_{ci}", f"fnr_u_{ci}"],
     ):
-        if tpr_col in df.columns and tnr_col in df.columns:
-            df.loc[mask, [tpr_col, tnr_col]] = df.loc[
-                mask, [tnr_col, tpr_col]
+        if a_col in df.columns and b_col in df.columns:
+            df.loc[mask, [a_col, b_col]] = df.loc[
+                mask, [b_col, a_col]
             ].values
     return df
 

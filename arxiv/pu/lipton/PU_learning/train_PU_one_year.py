@@ -189,7 +189,7 @@ if train_method in ('PN', 'PN_TTT'):
 elif train_method == 'PNU':
     n_trainloader = None
     p_trainloader, u_trainloader, p_validloader, u_validloader, p_calloader, u_calloader, net, X, Y, p_validdata, u_validdata, u_traindata, n_trainloader = \
-        get_PNU_dataset(data_dir, data_type, net_type, device, alpha, beta, batch_size, year, sentence, ft, clean, gemini, flip, combine, add, seed, llm, n_labeled=n_labeled)
+        get_PNU_dataset(data_dir, data_type, net_type, device, alpha, beta, batch_size, year, sentence, ft, clean, gemini, flip, combine, add, seed, llm, n_labeled=n_labeled, codex=codex)
     train_pos_size= len(X)
     train_unlabeled_size= len(Y)
     valid_pos_size= len(p_validdata)

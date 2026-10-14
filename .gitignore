@@ -11,12 +11,15 @@ arxiv/james_analysis*/
 arxiv/quick_tests/
 arxiv/slm_ft/
 arxiv/xgb_retrain/
+arxiv/pu/high_conf_human_analysis_old/
+arxiv/pu/high_conf_bad/
 
 # arxiv/inference_set_rewrite: ignore all subdirs except iterative_prompt_rewrite_scale,
 # iterative_prompt_rewrite_test_pangram_z_0, and iterative_prompt_rewrite_test_pangram_z_*_{PN,PU}
 arxiv/inference_set_rewrite/bad_iterative_prompt_rewrite_test_pangram_z_1/
 arxiv/inference_set_rewrite/ft_set/
 arxiv/inference_set_rewrite/iterative_prompt_rewrite_test/
+arxiv/inference_set_rewrite/iterative_prompt_rewrite_test_fastdetect_gpt/
 arxiv/inference_set_rewrite/iterative_prompt_rewrite_test_pangram_y/
 arxiv/inference_set_rewrite/iterative_prompt_rewrite_test_pangram_z_1/
 arxiv/inference_set_rewrite/iterative_prompt_rewrite_test_pangram_z_1_failed/
@@ -36,6 +39,7 @@ arxiv/pu/lipton/PU_code/
 
 # private strategy implementations (kept local, not on GitHub)
 *strategy_private.py
+archive_do_not_look/
 
 # file patterns
 *.jsonl

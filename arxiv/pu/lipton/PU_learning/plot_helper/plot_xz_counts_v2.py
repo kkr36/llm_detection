@@ -366,11 +366,8 @@ def _load_and_transform(csv_path):
     data = pd.read_csv(csv_path)
     data = add_accuracy_cols(data)
     data = reverse_bias(reverse_plugin(data))
-    data["pos_prob"] = 1 - data["pos_prob"]
-    for ul in ["u", "l"]:
-        for ci in ["0.9", "0.95", "0.99"]:
-            fmt = f"{ul}_{ci}"
-            data[f"pos_prob_{fmt}"] = 1 - data[f"pos_prob_{fmt}"]
+    # Keep raw probability columns; resolve_cols() performs the original
+    # pos/neg swap so the displayed panels are human|human and human|AI.
     return data
 
 

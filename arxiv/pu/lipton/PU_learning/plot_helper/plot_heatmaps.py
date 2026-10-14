@@ -130,7 +130,8 @@ def _get_pnu_df():
     if _pnu_df_cache is not None:
         return _pnu_df_cache
     try:
-        df = pd.concat([pd.read_csv(f) for f in _PNU_FILES], ignore_index=True)
+        dfs = [pd.read_csv(f) for f in _PNU_FILES if os.path.exists(f)]
+        df = pd.concat(dfs, ignore_index=True)
         df = add_accuracy_cols(df)
         df = reverse_bias(reverse_plugin(df))
         df["llm1_norm"] = df["train_llm"].str.split("|").str[0].map(_TRAIN_TO_SPACE_PNU)

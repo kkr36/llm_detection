@@ -3,7 +3,6 @@ import os
 import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
 
 font = {
     'weight': 'bold',
@@ -134,12 +133,9 @@ def plot_linear_boundary_errors(embeddings, labels, path):
             X = embeddings[mask]
             y = (labels[mask] == label_ids[j]).astype(int)
 
-            X_tr, X_te, y_tr, y_te = train_test_split(
-                X, y, test_size=0.2, random_state=42, stratify=y
-            )
             clf = LogisticRegression(max_iter=1000, random_state=42)
-            clf.fit(X_tr, y_tr)
-            error_matrix[i, j] = 1.0 - clf.score(X_te, y_te)
+            clf.fit(X, y)
+            error_matrix[i, j] = 1.0 - clf.score(X, y)
 
     vmin, vmax = np.nanmin(error_matrix), np.nanmax(error_matrix)
 

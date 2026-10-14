@@ -183,57 +183,66 @@ def make_heatmaps(df, metrics):
 def make_seen_heatmap_grid(df, metrics=PLOT_METRICS, ci=False):
     """Grid of NxN heatmaps (one panel per metric), ConDA evaluated on the target
     LLM2 (rows = source LLM1, cols = target LLM2). Same content as make_heatmaps but
-    collected into a single figure. Saved as heatmap_eval_on_llm2_grid.pdf."""
+    collected into a single figure. Saved as heatmap_eval_on_llm2_grid.pdf.
+
+    Font sizes/titling match the reference grid
+    (logging_accuracy_llm_codex_remade_paper/titled/heatmap_grid.pdf, i.e.
+    plot_heatmaps_codex.make_heatmap_grid_codex / plot_heatmaps.make_heatmap_grid):
+    font.size=20 rc context, per-panel title, larger axis-label/tick/annot fonts,
+    full-size (unshrunk) colorbar.
+    """
     os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
     n = len(metrics)
     ncols = 3
     nrows = math.ceil(n / ncols)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(11 * ncols, 9 * nrows), squeeze=False)
-    axf = axes.flatten()
 
-    for idx, metric in enumerate(metrics):
-        ax = axf[idx]
-        point, lower, upper = build_pivot(df, metric)
-        plot_df = point.copy()
-        if metric == "bbe":
-            plot_df = plot_df - 0.5
-            lower = lower - 0.5
-            upper = upper - 0.5
+    with matplotlib.rc_context({'font.size': 10 + 10, 'font.weight': 'bold'}):
+        fig, axes = plt.subplots(nrows, ncols, figsize=(10 * ncols, 9 * nrows), squeeze=False)
+        axf = axes.flatten()
 
-        annot = plot_df.copy().astype(object)
-        for i in range(plot_df.shape[0]):
-            for j in range(plot_df.shape[1]):
-                v = plot_df.iloc[i, j]
-                if pd.isna(v):
-                    annot.iloc[i, j] = ""
-                elif ci and not pd.isna(lower.iloc[i, j]):
-                    annot.iloc[i, j] = f"{fmt(v)}\n[{fmt(lower.iloc[i, j])}, {fmt(upper.iloc[i, j])}]"
-                else:
-                    annot.iloc[i, j] = fmt(v)
+        for idx, metric in enumerate(metrics):
+            ax = axf[idx]
+            point, lower, upper = build_pivot(df, metric)
+            plot_df = point.copy()
+            if metric == "bbe":
+                plot_df = plot_df - 0.5
+                lower = lower - 0.5
+                upper = upper - 0.5
 
-        plot_df_r = plot_df.rename(index=DISPLAY, columns=DISPLAY)
-        annot_r = annot.rename(index=DISPLAY, columns=DISPLAY)
-        cmap, vmin, vmax, center = _cmap_settings(metric, plot_df_r)
+            annot = plot_df.copy().astype(object)
+            for i in range(plot_df.shape[0]):
+                for j in range(plot_df.shape[1]):
+                    v = plot_df.iloc[i, j]
+                    if pd.isna(v):
+                        annot.iloc[i, j] = ""
+                    elif ci and not pd.isna(lower.iloc[i, j]):
+                        annot.iloc[i, j] = f"{fmt(v)}\n[{fmt(lower.iloc[i, j])}, {fmt(upper.iloc[i, j])}]"
+                    else:
+                        annot.iloc[i, j] = fmt(v)
 
-        sns.heatmap(plot_df_r, annot=annot_r, fmt="", cmap=cmap, center=center,
-                    vmin=vmin, vmax=vmax, ax=ax, annot_kws={"size": 15},
-                    cbar_kws={"shrink": 0.8})
-        ax.collections[0].colorbar.ax.yaxis.set_major_formatter(
-            matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x)))
-        ax.set_xlabel("Target LLM 2 (eval)", fontsize=16, fontweight="bold")
-        ax.set_ylabel("Source LLM 1", fontsize=16, fontweight="bold")
-        ax.tick_params(labelsize=13)
+            plot_df_r = plot_df.rename(index=DISPLAY, columns=DISPLAY)
+            annot_r = annot.rename(index=DISPLAY, columns=DISPLAY)
+            cmap, vmin, vmax, center = _cmap_settings(metric, plot_df_r)
 
-    for k in range(n, len(axf)):
-        axf[k].set_visible(False)
+            sns.heatmap(plot_df_r, annot=annot_r, fmt="", cmap=cmap, center=center,
+                        vmin=vmin, vmax=vmax, ax=ax, annot_kws={"size": 7 + 10})
+            ax.collections[0].colorbar.ax.yaxis.set_major_formatter(
+                matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x)))
+            ax.set_title(NAME_TO_NAME.get(metric, metric), fontsize=12 + 15, fontweight="bold")
+            ax.set_xlabel("Target LLM 2 (eval)", fontsize=9 + 15, fontweight="bold")
+            ax.set_ylabel("Source LLM 1", fontsize=9 + 15, fontweight="bold")
+            ax.tick_params(labelsize=7 + 10)
 
-    plt.tight_layout()
-    save_path = os.path.join(OUTPUT_FOLDER, "heatmap_eval_on_llm2_grid.pdf")
-    plt.savefig(save_path, format="pdf", bbox_inches="tight")
-    plt.clf()
-    plt.close(fig)
-    print(f"Saved {save_path}")
+        for k in range(n, len(axf)):
+            axf[k].set_visible(False)
+
+        plt.tight_layout()
+        save_path = os.path.join(OUTPUT_FOLDER, "heatmap_eval_on_llm2_grid.pdf")
+        plt.savefig(save_path, format="pdf", bbox_inches="tight")
+        plt.clf()
+        plt.close(fig)
+        print(f"Saved {save_path}")
 
 
 def _prep_unseen_df(path=UNSEEN_CSV):
@@ -348,7 +357,7 @@ def make_seen_vs_unseen_grid(metrics=UNSEEN_METRICS, color_by="unseen"):
             panel is directly comparable to heatmap_conda_<metric>.pdf (the seen grid)
             and to heatmap_unseen_grid.pdf.
         "seen"   -> the S value (same cmap conventions).
-        "gap"    -> the raw (S - U) difference on a diverging cmap centered at 0.
+        "gap"    -> the raw (U - S) difference on a diverging cmap centered at 0.
 
     Saved as heatmap_seen_vs_unseen_grid.pdf in OUTPUT_FOLDER.
     """
@@ -359,64 +368,66 @@ def make_seen_vs_unseen_grid(metrics=UNSEEN_METRICS, color_by="unseen"):
     n = len(metrics)
     ncols = 3
     nrows = math.ceil(n / ncols)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(11 * ncols, 9 * nrows), squeeze=False)
-    axf = axes.flatten()
 
-    for idx, metric in enumerate(metrics):
-        ax = axf[idx]
-        seen = build_pivot(seen_df, metric)[0]           # 5x5, eval on LLM2
-        unseen = _unseen_pivot(unseen_df, metric)[0]     # 5x5, mean over unseen LLMs
-        if metric == "bbe":
-            seen = seen - 0.5
-            unseen = unseen - 0.5
-        gap = seen - unseen
+    with matplotlib.rc_context({'font.size': 10 + 10, 'font.weight': 'bold'}):
+        fig, axes = plt.subplots(nrows, ncols, figsize=(10 * ncols, 9 * nrows), squeeze=False)
+        axf = axes.flatten()
 
-        if color_by == "seen":
-            color_df = seen
-        elif color_by == "gap":
-            color_df = gap
-        else:
-            color_df = unseen
+        for idx, metric in enumerate(metrics):
+            ax = axf[idx]
+            seen = build_pivot(seen_df, metric)[0]           # 5x5, eval on LLM2
+            unseen = _unseen_pivot(unseen_df, metric)[0]     # 5x5, mean over unseen LLMs
+            if metric == "bbe":
+                seen = seen - 0.5
+                unseen = unseen - 0.5
+            gap = unseen - seen
 
-        annot = seen.copy().astype(object)
-        for i in range(seen.shape[0]):
-            for j in range(seen.shape[1]):
-                s, u = seen.iloc[i, j], unseen.iloc[i, j]
-                if pd.isna(s) and pd.isna(u):
-                    annot.iloc[i, j] = ""
-                else:
-                    g = s - u
-                    annot.iloc[i, j] = f"S {fmt(s)}\nU {fmt(u)}\nΔ {fmt(g)}"
+            if color_by == "seen":
+                color_df = seen
+            elif color_by == "gap":
+                color_df = gap
+            else:
+                color_df = unseen
 
-        color_r = color_df.rename(index=DISPLAY, columns=DISPLAY)
-        annot_r = annot.rename(index=DISPLAY, columns=DISPLAY)
+            annot = seen.copy().astype(object)
+            for i in range(seen.shape[0]):
+                for j in range(seen.shape[1]):
+                    s, u = seen.iloc[i, j], unseen.iloc[i, j]
+                    if pd.isna(s) and pd.isna(u):
+                        annot.iloc[i, j] = ""
+                    else:
+                        g = u - s
+                        annot.iloc[i, j] = f"S {fmt(s)}\nU {fmt(u)}\nΔ {fmt(g)}"
 
-        if color_by == "gap":
-            cmap = orange_white_purple
-            max_dev = np.nanmax(np.abs(color_r.values.astype(float)))
-            max_dev = max_dev if np.isfinite(max_dev) and max_dev > 0 else 1.0
-            vmin, vmax, center = -max_dev, max_dev, 0.0
-        else:
-            cmap, vmin, vmax, center = _cmap_settings(metric, color_r)
+            color_r = color_df.rename(index=DISPLAY, columns=DISPLAY)
+            annot_r = annot.rename(index=DISPLAY, columns=DISPLAY)
 
-        sns.heatmap(color_r, annot=annot_r, fmt="", cmap=cmap, center=center,
-                    vmin=vmin, vmax=vmax, ax=ax, annot_kws={"size": 13},
-                    cbar_kws={"shrink": 0.8})
-        ax.collections[0].colorbar.ax.yaxis.set_major_formatter(
-            matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x)))
-        ax.set_xlabel("Target LLM 2", fontsize=16, fontweight="bold")
-        ax.set_ylabel("Source LLM 1", fontsize=16, fontweight="bold")
-        ax.tick_params(labelsize=13)
+            if color_by == "gap":
+                cmap = orange_white_purple
+                max_dev = np.nanmax(np.abs(color_r.values.astype(float)))
+                max_dev = max_dev if np.isfinite(max_dev) and max_dev > 0 else 1.0
+                vmin, vmax, center = -max_dev, max_dev, 0.0
+            else:
+                cmap, vmin, vmax, center = _cmap_settings(metric, color_r)
 
-    for k in range(n, len(axf)):
-        axf[k].set_visible(False)
+            sns.heatmap(color_r, annot=annot_r, fmt="", cmap=cmap, center=center,
+                        vmin=vmin, vmax=vmax, ax=ax, annot_kws={"size": 7 + 10})
+            ax.collections[0].colorbar.ax.yaxis.set_major_formatter(
+                matplotlib.ticker.FuncFormatter(lambda x, _: fmt(x)))
+            ax.set_title(NAME_TO_NAME.get(metric, metric), fontsize=12 + 15, fontweight="bold")
+            ax.set_xlabel("Target LLM 2", fontsize=9 + 15, fontweight="bold")
+            ax.set_ylabel("Source LLM 1", fontsize=9 + 15, fontweight="bold")
+            ax.tick_params(labelsize=7 + 10)
 
-    plt.tight_layout()
-    save_path = os.path.join(OUTPUT_FOLDER, f"heatmap_seen_vs_unseen_grid_{color_by}.pdf")
-    plt.savefig(save_path, format="pdf", bbox_inches="tight")
-    plt.clf()
-    plt.close(fig)
-    print(f"Saved {save_path}")
+        for k in range(n, len(axf)):
+            axf[k].set_visible(False)
+
+        plt.tight_layout()
+        save_path = os.path.join(OUTPUT_FOLDER, f"heatmap_seen_vs_unseen_grid_{color_by}.pdf")
+        plt.savefig(save_path, format="pdf", bbox_inches="tight")
+        plt.clf()
+        plt.close(fig)
+        print(f"Saved {save_path}")
 
 
 if __name__ == "__main__":

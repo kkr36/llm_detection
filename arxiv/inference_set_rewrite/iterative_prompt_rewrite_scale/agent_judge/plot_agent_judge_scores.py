@@ -62,7 +62,9 @@ def rename_prompt(col: str) -> str:
             return col
         method = parts[2].upper()
         label = "Supervised" if method == "PN" else "PU + TTA"
-        return f"Iteration {iteration}, {label}"
+        # rewrite_Z_k_* is the prompt evaluated in iteration k+1 of the arms race
+        # (iteration 1 is rewrite_strategy_Z_0), matching the paper's Fig. 2a.
+        return f"Iteration {iteration + 1}, {label}"
 
     return col
 

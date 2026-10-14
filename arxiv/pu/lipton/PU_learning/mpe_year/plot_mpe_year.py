@@ -3,7 +3,7 @@ Plot predicted %% AI in the held-out test set vs. year, one connected line per
 detection method.
 
 Methods (each reads one CSV in results/):
-    pangram   pangram_mpe.csv   (mean_fraction_ai | frac_pred_ai)
+    pangram   pangram_mpe.csv   (mean_fraction_ai_weighted | mean_fraction_ai | frac_pred_ai)
     pu        pu_mpe.csv        (mean_ai_prob | mpe)             -- TEDn, per year
     james     james_mpe.csv     (mpe)                            -- trained on 2020
     pn        pn_mpe.csv        (mean_ai_prob)                   -- supervised PN, 2020
@@ -64,6 +64,10 @@ LABELS = {
 # Fixed categorical draw order (identity/color follow the method, never its rank).
 ALL_METHODS = ["pangram", "pu", "james", "pn", "pn_platt"]
 
+PANGRAM_WEIGHTED_METRIC = "mean_fraction_ai_weighted"
+PANGRAM_BASE_METRIC = "mean_fraction_ai"
+PANGRAM_ASSISTED_METRIC = "mean_fraction_ai_assisted"
+
 
 def _read(name):
     path = os.path.join(RESULTS, name)
@@ -89,8 +93,31 @@ def series_for(method, pu_metric, pangram_metric):
         col, alt = "mean_ai_prob", None
     elif method == "pangram":
         df = _read("pangram_mpe.csv")
+        if pangram_metric == PANGRAM_WEIGHTED_METRIC:
+            if (
+                df is None
+                or PANGRAM_BASE_METRIC not in df.columns
+                or PANGRAM_ASSISTED_METRIC not in df.columns
+            ):
+                return None
+            df = df.set_index("year")
+            years = [y for y in YEARS if y in df.index]
+            pct = [
+                100.0
+                * (
+                    float(df.loc[y, PANGRAM_BASE_METRIC])
+                    + 0.5 * float(df.loc[y, PANGRAM_ASSISTED_METRIC])
+                )
+                for y in years
+            ]
+            alt_pct = (
+                [100.0 * float(df.loc[y, PANGRAM_BASE_METRIC]) for y in years]
+                if PANGRAM_BASE_METRIC in df.columns
+                else None
+            )
+            return years, pct, alt_pct
         col = pangram_metric
-        alt = "frac_pred_ai" if pangram_metric == "mean_fraction_ai" else "mean_fraction_ai"
+        alt = "frac_pred_ai" if pangram_metric == PANGRAM_BASE_METRIC else PANGRAM_BASE_METRIC
     else:
         return None
     if df is None or col not in df.columns:
@@ -129,7 +156,19 @@ def _chunk_values(method, year, pangram_metric):
         df = pd.read_csv(path)
         if "pangram_ok" in df.columns:
             df = df[df["pangram_ok"] == True]
-        if pangram_metric == "mean_fraction_ai" and "fraction_ai" in df.columns:
+        if (
+            pangram_metric == PANGRAM_WEIGHTED_METRIC
+            and "fraction_ai" in df.columns
+            and "fraction_ai_assisted" in df.columns
+        ):
+            vals = pd.DataFrame(
+                {
+                    "ai": pd.to_numeric(df["fraction_ai"], errors="coerce"),
+                    "assisted": pd.to_numeric(df["fraction_ai_assisted"], errors="coerce"),
+                }
+            ).dropna()
+            return (vals["ai"] + 0.5 * vals["assisted"]).to_numpy()
+        if pangram_metric == PANGRAM_BASE_METRIC and "fraction_ai" in df.columns:
             return pd.to_numeric(df["fraction_ai"], errors="coerce").dropna().to_numpy()
         if pangram_metric == "frac_pred_ai" and "prediction_short" in df.columns:
             return (df["prediction_short"].astype(str).str.lower() == "ai").astype(float).to_numpy()
@@ -242,7 +281,7 @@ def _place_labels(ax, points, color_by_method, normalize):
 
 
 def make_plot(methods, out_stem, normalize=False, overlay_alt=False,
-              pu_metric="mean_ai_prob", pangram_metric="mean_fraction_ai",
+              pu_metric="mean_ai_prob", pangram_metric=PANGRAM_WEIGHTED_METRIC,
               error_bars=False, n_bootstrap=2500, ci=0.95, out_dir=RESULTS,
               label_overrides=None):
     """Draw one figure for the given `methods` (a subset of ALL_METHODS).
@@ -358,8 +397,10 @@ def main():
     ap.add_argument("--normalize", action="store_true",
                     help="subtract each curve's 2020 value (start every curve at 0)")
     ap.add_argument("--pu-metric", choices=["mpe", "mean_ai_prob"], default="mean_ai_prob")
-    ap.add_argument("--pangram-metric", choices=["mean_fraction_ai", "frac_pred_ai"],
-                    default="mean_fraction_ai")
+    ap.add_argument("--pangram-metric",
+                    choices=[PANGRAM_WEIGHTED_METRIC, PANGRAM_BASE_METRIC, "frac_pred_ai"],
+                    default=PANGRAM_WEIGHTED_METRIC,
+                    help="Pangram metric; weighted counts AI-assisted predictions as 0.5")
     ap.add_argument("--overlay-alt", action="store_true",
                     help="also draw the alternate PU/Pangram metric (dashed, same hue)")
     ap.add_argument("--error-bars", action="store_true",
